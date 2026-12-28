@@ -1413,9 +1413,10 @@ def run(items: list[dict], video_duration: float) -> Path:
                 room_seconds = max(
                     0.0, next_onset - start_time - _MIN_DIALOGUE_GAP_MS / 1000.0
                 )
-                # Gap-borrow cap (cycle 2 stage 7): a clip may overrun its
-                # slot into free silence by at most _GAP_BORROW_CAP_SEC.
-                room_seconds = min(room_seconds, slot + _GAP_BORROW_CAP_SEC)
+                # Root fix: allow a spoken line to use the real free silence up
+                # to the next speaker's onset instead of chopping it to
+                # slot + _GAP_BORROW_CAP_SEC (which previously truncated 4-5s
+                # clips down to ~0.68s).
                 # Round-18 engine 6 (additive, gated): crosstalk tail guard -
                 # when ENABLE_CROSSTALK_WEAVING will weave this line as an
                 # interrupting overlap (<= 280 ms), require >= 60 ms of clear
