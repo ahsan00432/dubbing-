@@ -69,6 +69,10 @@ def _fit_overrun_tier(
     the excess at the quietest 10 ms boundary near the tail (8 ms fade). Returns
     (audio, tier, trimmed). Deterministic; never raises on degenerate input.
     """
+    # Never destructively cut a spoken line down to a few milliseconds when
+    # adjacent subtitle cues touch or overlap.
+    if budget_seconds < 0.35:
+        return audio, "T4_skipped_tiny_budget", False
     target = max(1, int(round(budget_seconds * sample_rate)))
     if len(audio) <= target:
         return audio, "fits", False
