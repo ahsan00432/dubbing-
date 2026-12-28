@@ -874,6 +874,7 @@ def run(items: list[dict], video_duration: float) -> Path:
         clause_alignment_report = None
         clip_check = {}
         audio_cleanup = {}
+        _last_good_audio = None
         try:
             wav_path = str(item.get("tts_audio", ""))
             try:
@@ -894,6 +895,8 @@ def run(items: list[dict], video_duration: float) -> Path:
                 audio = np.repeat(audio, 2, axis=1)
             elif audio.ndim == 2 and audio.shape[1] > 2:
                 audio = audio[:, :2]
+            if audio.ndim == 2 and len(audio) > 0 and float(np.max(np.abs(audio))) > 1e-6:
+                _last_good_audio = audio.copy()
             # Round-15 engine 8 (additive, gated): trailing-warble trim on
             # the synthesized line before it enters the mix timeline.
             try:
@@ -1682,10 +1685,14 @@ def run(items: list[dict], video_duration: float) -> Path:
             audio_realism.bump("per_line_exceptions")
             audio_realism.bump("stretch_fallbacks")
             audio_realism.warn(f"Stage 7 per-line fallback for subtitle {index + 1}: {type(exc).__name__}: {exc}")
-            fallback_audio = np.zeros((max(1, int(slot * TTS_SAMPLE_RATE)), 2), dtype=np.float32)
+            if _last_good_audio is not None and len(_last_good_audio) > 0:
+                fallback_audio = _finite_audio(_last_good_audio)
+                stretch_backend = "per_line_fallback_raw_preserved"
+            else:
+                fallback_audio = np.zeros((max(1, int(slot * TTS_SAMPLE_RATE)), 2), dtype=np.float32)
+                stretch_backend = "per_line_fallback_silence"
             final_seconds = len(fallback_audio) / TTS_SAMPLE_RATE
             raw_seconds = raw_seconds or final_seconds
-            stretch_backend = "per_line_fallback_silence"
             rate = 1.0
             center_in_slot = False
             clause_alignment_report = None
