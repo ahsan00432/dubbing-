@@ -687,9 +687,12 @@ def _mix_dialogue_segment(
         requested_start = max(0, requested_start)
         minimum_gap_samples = max(0, minimum_gap_samples)
 
-    start = requested_start
+    # Root-guard: every slice index below must be an integer sample offset.
+    # Coerce defensively so a stray float (e.g. a rounding slip upstream) can
+    # never raise "slice indices must be integers" and drop the line to silence.
+    start = int(round(requested_start))
     if previous_end is not None:
-        start = max(start, previous_end + minimum_gap_samples)
+        start = max(start, int(round(previous_end)) + int(round(minimum_gap_samples)))
     if start >= len(timeline):
         print(
             "WARNING: Dialogue was serialized beyond the video timeline; retaining "
@@ -1537,8 +1540,7 @@ def run(items: list[dict], video_duration: float) -> Path:
             except Exception:
                 _tr13_allow = 0
             _tr13_mix_prev = (
-                previous_end
-                - ((_tr13_allow / float(sample_rate)) if _tr13_allow else 0.0)
+                max(0, int(previous_end) - int(_tr13_allow))
                 if previous_end is not None
                 else None
             )
@@ -1753,8 +1755,7 @@ def run(items: list[dict], video_duration: float) -> Path:
             except Exception:
                 _tr13_allow = 0
             _tr13_mix_prev = (
-                previous_end
-                - ((_tr13_allow / float(sample_rate)) if _tr13_allow else 0.0)
+                max(0, int(previous_end) - int(_tr13_allow))
                 if previous_end is not None
                 else None
             )
