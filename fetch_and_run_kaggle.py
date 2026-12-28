@@ -34,8 +34,8 @@ def fetch_repo() -> Path:
 
 
 if __name__ == "__main__":
-    # Re-run Stage 7 onward using the fixed stage7_align.py (keeps Stages 1-6 cached).
-    os.environ["AHSAN_START_FROM_STAGE"] = "stage7_alignment"
+    # Start from the beginning (Stage 1).
+    os.environ["AHSAN_START_FROM_STAGE"] = ""
     cell = fetch_repo()
     print(f"Ready: {cell}")
     try:
