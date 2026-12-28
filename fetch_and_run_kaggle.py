@@ -34,8 +34,8 @@ def fetch_repo() -> Path:
 
 
 if __name__ == "__main__":
-    # Force rerun of Stage 7-10 so stale broken checkpoints are never reused.
-    os.environ["AHSAN_START_FROM_STAGE"] = "stage7_alignment"
+    # Start from the beginning (Stage 1).
+    os.environ["AHSAN_START_FROM_STAGE"] = ""
     cell = fetch_repo()
     print(f"Ready: {cell}")
     try:
