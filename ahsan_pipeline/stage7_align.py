@@ -1537,8 +1537,7 @@ def run(items: list[dict], video_duration: float) -> Path:
             except Exception:
                 _tr13_allow = 0
             _tr13_mix_prev = (
-                previous_end
-                - ((_tr13_allow / float(sample_rate)) if _tr13_allow else 0.0)
+                max(0, int(previous_end) - int(_tr13_allow))
                 if previous_end is not None
                 else None
             )
@@ -1753,8 +1752,7 @@ def run(items: list[dict], video_duration: float) -> Path:
             except Exception:
                 _tr13_allow = 0
             _tr13_mix_prev = (
-                previous_end
-                - ((_tr13_allow / float(sample_rate)) if _tr13_allow else 0.0)
+                max(0, int(previous_end) - int(_tr13_allow))
                 if previous_end is not None
                 else None
             )
