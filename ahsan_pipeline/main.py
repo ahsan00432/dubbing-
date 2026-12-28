@@ -2568,7 +2568,7 @@ def _stage9_duck_lookahead_ms() -> float:
     return max(0.0, min(200.0, value))
 
 
-def main() -> None:
+def _main_impl() -> None:
     global _PIPELINE_STARTED_AT
     _PIPELINE_STARTED_AT = time.monotonic()
     if os.environ.get("AHSAN_TTS_DRY_RUN", "0").strip().lower() in {
@@ -4130,13 +4130,14 @@ def main() -> None:
     try:
         from pipeline_ui import show_coverage as _show_coverage
 
-        CONSOLE.print(
-            _show_coverage(
-                [CHECKPOINT_ROOT / run_id],
-                alignment_report_path=alignment_report,
-                tts_manifest_path=tts_manifest,
-            )
+        _cov_text = _show_coverage(
+            [CHECKPOINT_ROOT / run_id],
+            alignment_report_path=alignment_report,
+            tts_manifest_path=tts_manifest,
         )
+        global _LAST_COVERAGE_UI
+        _LAST_COVERAGE_UI = _cov_text
+        CONSOLE.print(_cov_text)
     except Exception:
         pass
 
@@ -4152,6 +4153,54 @@ def main() -> None:
     )
     results.add_row("Checkpoints", Text(str(checkpoint_root)))
     CONSOLE.print(Panel.fit(results, title="[bold green]Dubbing complete[/]", border_style="green"))
+
+
+_LAST_COVERAGE_UI: str = ""
+
+
+def main() -> None:
+    """Run the pipeline with all logs saved to a .log file; show only coverage UI."""
+    global _LAST_COVERAGE_UI
+    _LAST_COVERAGE_UI = ""
+    from datetime import datetime, timezone
+
+    work_dir = Path("/kaggle/working") if Path("/kaggle/working").is_dir() else Path.cwd()
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    log_path = work_dir / f"pipeline_{stamp}.log"
+    real_stdout = sys.stdout
+    real_stderr = sys.stderr
+    real_console_file = getattr(CONSOLE, "_file", None)
+    run_error: BaseException | None = None
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log_fh:
+        sys.stdout = log_fh
+        sys.stderr = log_fh
+        try:
+            CONSOLE._file = log_fh
+        except Exception:
+            pass
+        try:
+            _main_impl()
+        except BaseException as exc:
+            run_error = exc
+            log_fh.write(f"\n[pipeline] RUN ERROR: {type(exc).__name__}: {exc}\n")
+        finally:
+            sys.stdout = real_stdout
+            sys.stderr = real_stderr
+            try:
+                CONSOLE._file = real_console_file
+            except Exception:
+                pass
+    if _LAST_COVERAGE_UI:
+        print(_LAST_COVERAGE_UI, file=real_stdout, flush=True)
+    elif run_error is not None:
+        print(
+            f"Pipeline failed: {type(run_error).__name__}: {run_error}",
+            file=real_stdout,
+            flush=True,
+        )
+    print(f"Full log saved to: {log_path}", file=real_stdout, flush=True)
+    if run_error is not None:
+        raise run_error
 
 
 if __name__ == "__main__":
