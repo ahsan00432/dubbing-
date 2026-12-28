@@ -4158,10 +4158,47 @@ def _main_impl() -> None:
 _LAST_COVERAGE_UI: str = ""
 
 
+def _live_coverage_loop(
+    stop_event,
+    real_stdout,
+    log_path: Path,
+    interval: float = 10.0,
+) -> None:
+    """Periodically render live coverage UI to the real console while logs go to file."""
+    last_text = ""
+    while not stop_event.is_set():
+        try:
+            from pipeline_ui import show_coverage as _show_coverage
+
+            roots = sorted(
+                (p for p in CHECKPOINT_ROOT.iterdir() if p.is_dir()),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            ) if CHECKPOINT_ROOT.is_dir() else []
+            text = _show_coverage(roots[:1]) if roots else "Coverage report\n  Waiting for first stage..."
+            if text != last_text:
+                last_text = text
+                try:
+                    from IPython.display import clear_output
+
+                    clear_output(wait=True)
+                except Exception:
+                    pass
+                print(
+                    f"{text}\n\n[Live log: {log_path}]",
+                    file=real_stdout,
+                    flush=True,
+                )
+        except Exception:
+            pass
+        stop_event.wait(interval)
+
+
 def main() -> None:
-    """Run the pipeline with all logs saved to a .log file; show only coverage UI."""
+    """Run the pipeline with all logs saved to a .log file; show live coverage UI."""
     global _LAST_COVERAGE_UI
     _LAST_COVERAGE_UI = ""
+    import threading
     from datetime import datetime, timezone
 
     work_dir = Path("/kaggle/working") if Path("/kaggle/working").is_dir() else Path.cwd()
@@ -4171,6 +4208,12 @@ def main() -> None:
     real_stderr = sys.stderr
     real_console_file = getattr(CONSOLE, "_file", None)
     run_error: BaseException | None = None
+    stop_event = threading.Event()
+    live_thread = threading.Thread(
+        target=_live_coverage_loop,
+        args=(stop_event, real_stdout, log_path, 10.0),
+        daemon=True,
+    )
     with open(log_path, "w", encoding="utf-8", errors="replace") as log_fh:
         sys.stdout = log_fh
         sys.stderr = log_fh
@@ -4178,18 +4221,27 @@ def main() -> None:
             CONSOLE._file = log_fh
         except Exception:
             pass
+        live_thread.start()
         try:
             _main_impl()
         except BaseException as exc:
             run_error = exc
             log_fh.write(f"\n[pipeline] RUN ERROR: {type(exc).__name__}: {exc}\n")
         finally:
+            stop_event.set()
+            live_thread.join(timeout=2.0)
             sys.stdout = real_stdout
             sys.stderr = real_stderr
             try:
                 CONSOLE._file = real_console_file
             except Exception:
                 pass
+    try:
+        from IPython.display import clear_output
+
+        clear_output(wait=True)
+    except Exception:
+        pass
     if _LAST_COVERAGE_UI:
         print(_LAST_COVERAGE_UI, file=real_stdout, flush=True)
     elif run_error is not None:
