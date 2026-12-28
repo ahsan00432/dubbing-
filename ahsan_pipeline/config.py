@@ -1549,7 +1549,7 @@ def _apply_run_config() -> None:
             "echo_room_reverb_wet",
         )
     elif STAGE_FEATURES.get("synthetic_room_reverb", False):
-        ECHO_ROOM_REVERB_WET = 0.12
+        ECHO_ROOM_REVERB_WET = 0.0
     else:
         ECHO_ROOM_REVERB_WET = 0.0
     TARGET_LOUDNESS_LUFS = _safe_value_float(

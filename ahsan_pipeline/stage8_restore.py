@@ -899,6 +899,13 @@ def _theatrical_room_send(audio: np.ndarray, sample_rate: int) -> np.ndarray:
     """Subtle measured-room wet send (Stage 8), built from Stage 1's
     room_reverb_profile.json: three decaying taps across the RT60 tail at the
     profiled 5%-16% wet percentage.  Finite-safe; returns input on any issue."""
+    if os.environ.get("AHSAN_ENABLE_ECHO_TAPS", "0").strip().lower() not in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }:
+        return audio
     try:
         profile_path = STAGE_DIRS["separation"] / "room_reverb_profile.json"
         if not profile_path.is_file():
