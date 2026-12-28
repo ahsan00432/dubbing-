@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 REPO_URL = "https://github.com/ahsan00432/dubbing-.git"
-BRANCH = "main"
+BRANCH = "arena/e5d6c544-dubbing"
 REPO_DIR = Path("/tmp/dubbing-")
 CELL_PATH = REPO_DIR / "kaggle_cell_latest.py"
 
@@ -22,7 +22,14 @@ def fetch_repo() -> Path:
             check=True,
         )
     else:
-        subprocess.run(["git", "-C", str(REPO_DIR), "pull", "--ff-only"], check=True)
+        subprocess.run(
+            ["git", "-C", str(REPO_DIR), "fetch", "origin", BRANCH],
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(REPO_DIR), "checkout", "-B", BRANCH, f"origin/{BRANCH}"],
+            check=True,
+        )
     return CELL_PATH
 
 
