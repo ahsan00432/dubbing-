@@ -83,7 +83,7 @@ END_TIME_SEC = 60.0
 # outputs; the target onward always rerun (even if checkpointed). Set to ""
 # (or "0") for normal resume. Examples: "stage6_tts", "stage7_alignment",
 # "mix", "7". Invalid values fail fast at startup.
-os.environ["AHSAN_START_FROM_STAGE"] = ""
+os.environ["AHSAN_START_FROM_STAGE"] = "stage7_alignment"
 if RUN_MODE not in (0, 2, 3, 4):
     raise ValueError(
         "RUN_MODE must be 0 (full), 2 (10 minutes), 3 (smoke test), or 4 (custom range)."
