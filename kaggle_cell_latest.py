@@ -17868,4 +17868,29 @@ async def _keep_kaggle_cell_running() -> None:
         )
 
 
-await _keep_kaggle_cell_running()
+def _run_keepalive_sync() -> None:
+    import asyncio
+    import threading
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.run(_keep_kaggle_cell_running())
+        return
+    # Inside an active event loop (e.g. Jupyter/Kaggle %run): run keepalive
+    # in a dedicated thread with its own loop if nest_asyncio is unavailable.
+    try:
+        import nest_asyncio
+
+        nest_asyncio.apply()
+        asyncio.get_event_loop().run_until_complete(_keep_kaggle_cell_running())
+    except Exception:
+        t = threading.Thread(
+            target=lambda: asyncio.run(_keep_kaggle_cell_running()),
+            daemon=False,
+        )
+        t.start()
+        t.join()
+
+
+_run_keepalive_sync()
