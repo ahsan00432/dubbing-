@@ -313,6 +313,91 @@ def _glossary_subsequence_target(folds: list, glossary: dict) -> str:
         return ""
 
 
+
+# ---- Religious / sacred locked terms (kept in this module to keep the cell payload at 70 files)
+# (source tokens as they appear in Turkish / Arabic-origin subtitles, ur, hi)
+RELIGIOUS_TERM_ENTRIES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    # Formulaic phrases first so longer sequences win over their parts.
+    (("allahu", "ekber"), "اللہ اکبر", "अल्लाहु अकबर"),
+    (("allahu", "akbar"), "اللہ اکبر", "अल्लाहु अकबर"),
+    (("insallah",), "انشاء اللہ", "इंशाअल्लाह"),
+    (("inshallah",), "انشاء اللہ", "इंशाअल्लाह"),
+    (("masallah",), "ماشاء اللہ", "माशाअल्लाह"),
+    (("mashallah",), "ماشاء اللہ", "माशाअल्लाह"),
+    (("bismillah",), "بسم اللہ", "बिस्मिल्लाह"),
+    (("allah",), "اللہ", "अल्लाह"),
+    (("kuran",), "قرآن", "क़ुरआन"),
+    (("quran",), "قرآن", "क़ुरआन"),
+    (("namaz",), "نماز", "नमाज़"),
+    (("ramazan",), "رمضان", "रमज़ान"),
+    (("ramadan",), "رمضان", "रमज़ान"),
+    (("iftar",), "افطار", "इफ़्तार"),
+    (("hadis",), "حدیث", "हदीस"),
+    (("hadith",), "حدیث", "हदीस"),
+    (("ayet",), "آیت", "आयत"),
+    (("kabe",), "کعبہ", "काबा"),
+    (("cennet",), "جنت", "जन्नत"),
+    (("cehennem",), "جہنم", "जहन्नम"),
+    (("peygamber",), "پیغمبر", "पैगंबर"),
+    (("cuma",), "جمعہ", "जुमा"),
+    (("bayram",), "عید", "ईद"),
+    (("ezan",), "اذان", "अज़ान"),
+    (("dua",), "دعا", "दुआ"),
+    (("imam",), "امام", "इमाम"),
+    (("hac",), "حج", "हज"),
+)
+
+_RELIGIOUS_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def _religious_fold_token(token: str) -> str:
+    raw = token.replace("İ", "i").replace("I", "i").replace("ı", "i")
+    decomposed = unicodedata.normalize("NFKD", raw)
+    out = []
+    for character in decomposed:
+        if unicodedata.category(character).startswith("M"):
+            continue
+        folded = character.casefold()
+        if folded.isalnum():
+            out.append(folded)
+    return "".join(out)
+
+
+def _religious_term_hits(source_text: str, target_language: str) -> list[dict]:
+    """Return locked religious terms found in one source line.
+
+    Each hit: {"source_form", "target_form", "kind": "religious", "_pos"}.
+    Overlapping entries are resolved longest-first; a token is used once.
+    """
+    try:
+        is_urdu = str(target_language or "").casefold() in {"ur", "urdu"}
+        raw_tokens = _RELIGIOUS_TOKEN_RE.findall(str(source_text or ""))
+        folded = [_religious_fold_token(t) for t in raw_tokens]
+        used = [False] * len(folded)
+        hits: list[dict] = []
+        for seq, ur_form, hi_form in sorted(
+            RELIGIOUS_TERM_ENTRIES, key=lambda e: -len(e[0])
+        ):
+            n = len(seq)
+            for start in range(0, len(folded) - n + 1):
+                if tuple(folded[start:start + n]) != seq:
+                    continue
+                if any(used[start:start + n]):
+                    continue
+                for i in range(start, start + n):
+                    used[i] = True
+                hits.append({
+                    "source_form": " ".join(raw_tokens[start:start + n]),
+                    "target_form": ur_form if is_urdu else hi_form,
+                    "kind": "religious",
+                    "_pos": start,
+                })
+        hits.sort(key=lambda h: h["_pos"])
+        return hits
+    except Exception:
+        return []
+
+
 def _locked_names_for_item(item: dict, profiles: dict, target_language: str) -> list[dict]:
     """Locked proper nouns for one source line (glossary + profiles +
     capitalised names), each with the exact target spelling to write."""
@@ -354,9 +439,7 @@ def _locked_names_for_item(item: dict, profiles: dict, target_language: str) -> 
         # Registered before the capitalised-name fallback so "Allah" is never
         # transliterated by sound instead.
         try:
-            from religious_terms import religious_term_hits as _rel_hits
-
-            for hit in _rel_hits(source_text, target_language):
+            for hit in _religious_term_hits(source_text, target_language):
                 folded_key = _fold_name_key(hit["source_form"])
                 if not folded_key or folded_key in accepted_keys:
                     continue
