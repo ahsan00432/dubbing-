@@ -749,10 +749,10 @@ ENABLE_AUTO_TTS_BG_GAIN = (
     in {"1", "true", "yes", "on"}
 )
 TTS_TARGET_BG_MARGIN_DB = _safe_bounded_float(
-    "AHSAN_TTS_TARGET_BG_MARGIN_DB", 7.5, 0.0, 20.0  # User profile: 7.5 (ducking off)
+    "AHSAN_TTS_TARGET_BG_MARGIN_DB", 10.0, 0.0, 20.0  # User profile: 7.5 (ducking off)
 )
 TTS_AUTO_GAIN_MAX_DB = _safe_bounded_float(
-    "AHSAN_TTS_AUTO_GAIN_MAX_DB", 9.0, 0.0, 24.0  # User profile: 9.0 (ducking off)
+    "AHSAN_TTS_AUTO_GAIN_MAX_DB", 14.0, 0.0, 24.0  # User profile: 9.0 (ducking off)
 )
 TTS_VOCAL_GAIN_DB = _safe_bounded_float(
     "AHSAN_TTS_VOCAL_GAIN_DB", 0.0, -24.0, 24.0

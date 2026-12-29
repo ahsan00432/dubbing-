@@ -1003,6 +1003,12 @@ def run(aligned_audio: Path) -> Path:
                         _tr13_room = str(_tr13_profile.get("aecho_send") or "") or None
             except Exception:
                 _tr13_room = None
+            # Echo taps are opt-in only (AHSAN_ENABLE_ECHO_TAPS=1); the unified
+            # graph must not reintroduce aecho on the default path.
+            if os.environ.get("AHSAN_ENABLE_ECHO_TAPS", "0").strip().lower() not in {
+                "1", "true", "yes", "on",
+            }:
+                _tr13_room = None
             _tr13_effort_rows = None
             _tr13_persp_rows = None
             try:
