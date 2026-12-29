@@ -60,6 +60,9 @@ _TIMESTAMP = re.compile(
     r"(?P<eh>\d{2}):(?P<em>\d{2}):(?P<es>\d{2})[,.](?P<ems>\d{3})"
 )
 _REFERENCE_TURN_GUARD_SEC = 0.25
+# Relaxed second-tier gates (used only when the strict pass finds no clip).
+VOICE_REFERENCE_RELAXED_BACKGROUND_DBFS = -20.0
+VOICE_REFERENCE_RELAXED_PURITY_DB = 6.0
 _NON_DIALOGUE_CAPTIONS = {
     "عام",
     "کریڈٹ جاری ہے",
@@ -760,162 +763,180 @@ def _make_reference_audio(
         leave=False,
     ):
         candidates = []
-        for segment in sorted(
-            (segment for segment in segments if segment["speaker"] == speaker),
-            key=lambda segment: segment["start"],
-        ):
-            guarded_start = float(segment["start"])
-            guarded_end = float(segment["end"])
-            has_overlapping_speaker = False
-            for other in segments:
-                if other["speaker"] == speaker:
-                    continue
-                if (
-                    min(segment["end"], other["end"])
-                    - max(segment["start"], other["start"])
-                    > 0
-                ):
-                    has_overlapping_speaker = True
-                    break
-                if other["end"] <= segment["start"]:
-                    guarded_start = max(
-                        guarded_start,
-                        float(other["end"]) + _REFERENCE_TURN_GUARD_SEC,
-                    )
-                elif other["start"] >= segment["end"]:
-                    guarded_end = min(
-                        guarded_end,
-                        float(other["start"]) - _REFERENCE_TURN_GUARD_SEC,
-                    )
-            if has_overlapping_speaker or guarded_end <= guarded_start:
-                continue
-            if CLONE_ALIGN_REF_WITH_WHISPER:
-                # Snap the guarded window to whisper word boundaries when the
-                # item stream carries word_timestamps (re-clamp to contract).
-                try:
-                    word_starts = []
-                    word_ends = []
-                    for _item in items:
-                        _s = _time_to_seconds(_item.get("start"))
-                        _e = _time_to_seconds(_item.get("end"))
-                        if _e <= guarded_start or _s >= guarded_end:
-                            continue
-                        for _w in _item.get("word_timestamps") or []:
-                            _ws = _w.get("start")
-                            _we = _w.get("end")
-                            if _ws is None or _we is None:
-                                continue
-                            word_starts.append(float(_ws))
-                            word_ends.append(float(_we))
-                    if word_starts:
-                        word_starts.sort()
-                        word_ends.sort()
-                        import bisect as _bisect
-
-                        _idx = _bisect.bisect_left(word_starts, guarded_start)
-                        for _k in range(_idx, len(word_starts)):
-                            if word_starts[_k] - guarded_start <= 1.5:
-                                guarded_start = max(word_starts[_k], guarded_start)
-                                break
-                        for _k in range(len(word_ends) - 1, -1, -1):
-                            if guarded_end - word_ends[_k] <= 1.5:
-                                guarded_end = min(word_ends[_k], guarded_end)
-                                break
+        # Two-tier reference search: strict clone-quality gates first; if no
+        # clip survives (short clips, music-bed dramas), retry once with relaxed
+        # gates so the speaker is cloned from their best real speech instead of
+        # being sent to voice design.  The tier used is logged per speaker.
+        _tier_gates = (
+            ("strict", VOICE_REFERENCE_MAX_BACKGROUND_DBFS, CLONE_PURITY_THRESHOLD_DB),
+            ("relaxed", VOICE_REFERENCE_RELAXED_BACKGROUND_DBFS, VOICE_REFERENCE_RELAXED_PURITY_DB),
+        )
+        for _tier_name, _bed_limit_db, _purity_limit_db in _tier_gates:
+            candidates = []
+            for segment in sorted(
+                (segment for segment in segments if segment["speaker"] == speaker),
+                key=lambda segment: segment["start"],
+            ):
+                guarded_start = float(segment["start"])
+                guarded_end = float(segment["end"])
+                has_overlapping_speaker = False
+                for other in segments:
+                    if other["speaker"] == speaker:
+                        continue
+                    if (
+                        min(segment["end"], other["end"])
+                        - max(segment["start"], other["start"])
+                        > 0
+                    ):
+                        has_overlapping_speaker = True
+                        break
+                    if other["end"] <= segment["start"]:
                         guarded_start = max(
-                            float(segment.get("start", 0.0)), guarded_start
+                            guarded_start,
+                            float(other["end"]) + _REFERENCE_TURN_GUARD_SEC,
                         )
+                    elif other["start"] >= segment["end"]:
                         guarded_end = min(
-                            float(segment.get("end", guarded_end)), guarded_end
+                            guarded_end,
+                            float(other["start"]) - _REFERENCE_TURN_GUARD_SEC,
                         )
-                        if guarded_end - guarded_start < VOICE_REFERENCE_MIN_SEC:
-                            guarded_start = float(segment.get("start", 0.0))
-                            guarded_end = float(segment.get("end", guarded_start))
-                        guarded_end = max(guarded_end, guarded_start + 1e-3)
-                except (TypeError, ValueError, AttributeError):
-                    pass
-            start = max(0, int(guarded_start * sample_rate))
-            end = min(
-                len(audio),
-                int(
-                    min(
-                        guarded_end,
-                        guarded_start + VOICE_REFERENCE_MAX_SEC,
-                    )
-                    * sample_rate
-                ),
-            )
-            piece = audio[start:end]
-            if piece.ndim == 2:
-                piece = np.mean(piece, axis=1)
-            if len(piece) == 0:
-                continue
-            piece = _bandpass_reference_audio(piece, sample_rate)
-            piece = _spectral_noise_reduction(piece, sample_rate)
-            (
-                trimmed,
-                trim_start,
-                trim_end,
-                activity_ratio,
-            ) = _trim_reference_silence(piece, sample_rate)
-            piece_duration = len(trimmed) / sample_rate
-            if piece_duration <= 0 or activity_ratio < 0.6:
-                continue
-            trimmed_start = start + int(round(trim_start * sample_rate))
-            trimmed_end = min(
-                len(audio),
-                trimmed_start + len(trimmed),
-            )
-            background_clip = background[trimmed_start:trimmed_end]
-            if len(background_clip) != len(trimmed):
-                raise RuntimeError(
-                    f"Background stem ended before the voice-reference window for {speaker}."
+                if has_overlapping_speaker or guarded_end <= guarded_start:
+                    continue
+                if CLONE_ALIGN_REF_WITH_WHISPER:
+                    # Snap the guarded window to whisper word boundaries when the
+                    # item stream carries word_timestamps (re-clamp to contract).
+                    try:
+                        word_starts = []
+                        word_ends = []
+                        for _item in items:
+                            _s = _time_to_seconds(_item.get("start"))
+                            _e = _time_to_seconds(_item.get("end"))
+                            if _e <= guarded_start or _s >= guarded_end:
+                                continue
+                            for _w in _item.get("word_timestamps") or []:
+                                _ws = _w.get("start")
+                                _we = _w.get("end")
+                                if _ws is None or _we is None:
+                                    continue
+                                word_starts.append(float(_ws))
+                                word_ends.append(float(_we))
+                        if word_starts:
+                            word_starts.sort()
+                            word_ends.sort()
+                            import bisect as _bisect
+
+                            _idx = _bisect.bisect_left(word_starts, guarded_start)
+                            for _k in range(_idx, len(word_starts)):
+                                if word_starts[_k] - guarded_start <= 1.5:
+                                    guarded_start = max(word_starts[_k], guarded_start)
+                                    break
+                            for _k in range(len(word_ends) - 1, -1, -1):
+                                if guarded_end - word_ends[_k] <= 1.5:
+                                    guarded_end = min(word_ends[_k], guarded_end)
+                                    break
+                            guarded_start = max(
+                                float(segment.get("start", 0.0)), guarded_start
+                            )
+                            guarded_end = min(
+                                float(segment.get("end", guarded_end)), guarded_end
+                            )
+                            if guarded_end - guarded_start < VOICE_REFERENCE_MIN_SEC:
+                                guarded_start = float(segment.get("start", 0.0))
+                                guarded_end = float(segment.get("end", guarded_start))
+                            guarded_end = max(guarded_end, guarded_start + 1e-3)
+                    except (TypeError, ValueError, AttributeError):
+                        pass
+                start = max(0, int(guarded_start * sample_rate))
+                end = min(
+                    len(audio),
+                    int(
+                        min(
+                            guarded_end,
+                            guarded_start + VOICE_REFERENCE_MAX_SEC,
+                        )
+                        * sample_rate
+                    ),
                 )
-            voice_rms = float(np.sqrt(np.mean(np.square(trimmed))))
-            bed_rms = float(
-                np.sqrt(np.mean(np.square(background_clip, dtype=np.float64)))
-            )
-            bed_dbfs = 20.0 * math.log10(max(bed_rms, 1e-8))
-            if bed_dbfs > VOICE_REFERENCE_MAX_BACKGROUND_DBFS:
-                continue
-            measured_snr_db = 20 * np.log10(
-                max(voice_rms, 1e-8) / max(bed_rms, 1e-8)
-            )
-            # Clone QA gate (cycle 2 stage 6): residual/bed energy must sit
-            # at least CLONE_PURITY_THRESHOLD_DB below the target speech.
-            # Active under quality-gated cloning (VOICE_CLONING=True).
-            if measured_snr_db < CLONE_PURITY_THRESHOLD_DB:
-                continue
-            selected_segment = {
-                **segment,
-                "start": start / sample_rate + trim_start,
-                "end": start / sample_rate + trim_end,
-                "clone_model_id": CLONE_MODEL_ID,
-            }
-            texts = _subtitle_texts_for_segment(selected_segment, speaker, items)
-            if not texts:
-                continue
-            score = (measured_snr_db, piece_duration)
-            rms = float(np.sqrt(np.mean(np.square(trimmed))))
-            rms_dbfs = 20 * np.log10(max(rms, 1e-8))
-            energy_bucket = (
-                "calm"
-                if rms_dbfs <= -25.0
-                else "neutral"
-                if rms_dbfs <= -16.0
-                else "expressive"
-            )
-            candidates.append(
-                {
-                    "segment": selected_segment,
-                    "audio": trimmed,
-                    "duration": piece_duration,
-                    "snr_db": measured_snr_db,
-                    "score": score,
-                    "rms_dbfs": rms_dbfs,
-                    "energy_bucket": energy_bucket,
-                    "texts": texts,
+                piece = audio[start:end]
+                if piece.ndim == 2:
+                    piece = np.mean(piece, axis=1)
+                if len(piece) == 0:
+                    continue
+                piece = _bandpass_reference_audio(piece, sample_rate)
+                piece = _spectral_noise_reduction(piece, sample_rate)
+                (
+                    trimmed,
+                    trim_start,
+                    trim_end,
+                    activity_ratio,
+                ) = _trim_reference_silence(piece, sample_rate)
+                piece_duration = len(trimmed) / sample_rate
+                if piece_duration <= 0 or activity_ratio < 0.6:
+                    continue
+                trimmed_start = start + int(round(trim_start * sample_rate))
+                trimmed_end = min(
+                    len(audio),
+                    trimmed_start + len(trimmed),
+                )
+                background_clip = background[trimmed_start:trimmed_end]
+                if len(background_clip) != len(trimmed):
+                    raise RuntimeError(
+                        f"Background stem ended before the voice-reference window for {speaker}."
+                    )
+                voice_rms = float(np.sqrt(np.mean(np.square(trimmed))))
+                bed_rms = float(
+                    np.sqrt(np.mean(np.square(background_clip, dtype=np.float64)))
+                )
+                bed_dbfs = 20.0 * math.log10(max(bed_rms, 1e-8))
+                if bed_dbfs > _bed_limit_db:
+                    continue
+                measured_snr_db = 20 * np.log10(
+                    max(voice_rms, 1e-8) / max(bed_rms, 1e-8)
+                )
+                # Clone QA gate (cycle 2 stage 6): residual/bed energy must sit
+                # at least CLONE_PURITY_THRESHOLD_DB below the target speech.
+                # Active under quality-gated cloning (VOICE_CLONING=True).
+                if measured_snr_db < _purity_limit_db:
+                    continue
+                selected_segment = {
+                    **segment,
+                    "start": start / sample_rate + trim_start,
+                    "end": start / sample_rate + trim_end,
+                    "clone_model_id": CLONE_MODEL_ID,
                 }
-            )
+                texts = _subtitle_texts_for_segment(selected_segment, speaker, items)
+                if not texts:
+                    continue
+                score = (measured_snr_db, piece_duration)
+                rms = float(np.sqrt(np.mean(np.square(trimmed))))
+                rms_dbfs = 20 * np.log10(max(rms, 1e-8))
+                energy_bucket = (
+                    "calm"
+                    if rms_dbfs <= -25.0
+                    else "neutral"
+                    if rms_dbfs <= -16.0
+                    else "expressive"
+                )
+                candidates.append(
+                    {
+                        "segment": selected_segment,
+                        "audio": trimmed,
+                        "duration": piece_duration,
+                        "snr_db": measured_snr_db,
+                        "score": score,
+                        "rms_dbfs": rms_dbfs,
+                        "energy_bucket": energy_bucket,
+                        "texts": texts,
+                    }
+                )
+            if candidates:
+                if _tier_name != "strict":
+                    print(
+                        f"[voice-reference] {speaker}: strict gates found no clip; "
+                        f"using relaxed-gate reference ({len(candidates)} candidate(s)).",
+                        flush=True,
+                    )
+                break
 
         # Clip cap contract: keep at most CLONE_MAX_REF_CLIPS best clips
         # (highest purity score first), then restore timeline order.
