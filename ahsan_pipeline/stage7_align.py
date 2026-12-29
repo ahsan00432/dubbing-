@@ -768,19 +768,23 @@ def _run_maya2_direct(items: list[dict], video_duration: float) -> Path:
         end_s = float(item.get("end", start_s) or start_s)
         slot = max(0.0, end_s - start_s)
         wav_path = Path(str(item.get("tts_audio", "") or ""))
-        audio = np.zeros((0, 2), dtype=np.float32)
-        sample_rate = TTS_SAMPLE_RATE
-        if wav_path.is_file():
-            try:
-                data, sample_rate = _sf_direct.read(str(wav_path), dtype="float32", always_2d=True)
-                audio = np.nan_to_num(data, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
-                if audio.shape[1] == 1:
-                    audio = np.repeat(audio, 2, axis=1)
-                elif audio.shape[1] > 2:
-                    audio = audio[:, :2]
-            except Exception as exc:
-                audio_realism.warn(f"Maya2-direct: unreadable clip {index + 1} ({type(exc).__name__}: {exc}).")
-                audio = np.zeros((0, 2), dtype=np.float32)
+        # No line may become silence here: a missing or unreadable clip is an error.
+        if not wav_path.is_file():
+            raise RuntimeError(f"Maya2-direct: no TTS audio file for subtitle line {index + 1}.")
+        try:
+            data, sample_rate = _sf_direct.read(str(wav_path), dtype="float32", always_2d=True)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Maya2-direct: unreadable TTS audio for subtitle line {index + 1} "
+                f"({type(exc).__name__}: {exc})."
+            ) from exc
+        audio = np.nan_to_num(data, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+        if audio.size == 0:
+            raise RuntimeError(f"Maya2-direct: empty TTS audio for subtitle line {index + 1}.")
+        if audio.shape[1] == 1:
+            audio = np.repeat(audio, 2, axis=1)
+        elif audio.shape[1] > 2:
+            audio = audio[:, :2]
         if audio.size and sample_rate != TTS_SAMPLE_RATE:
             audio = _resample_poly(audio, TTS_SAMPLE_RATE, int(sample_rate), axis=0).astype(np.float32)
         raw_seconds = len(audio) / TTS_SAMPLE_RATE if len(audio) else 0.0

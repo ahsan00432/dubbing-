@@ -2514,6 +2514,69 @@ def _persist_tts_quality_report(path: Path, run_id: str) -> Path | None:
     return destination
 
 
+def _audit_line_coverage(items: list[dict], tts_items: list[dict], aligned_rows: list[dict], report_path: Path) -> dict:
+    """Content-level guarantee: every dialogue line has real, placed, untruncated audio.
+
+    Count checks alone cannot see silent clips, unplaced rows or truncated tails.
+    Writes line_coverage_audit.json and fails the run listing every bad line.
+    """
+    import numpy as _np
+    import soundfile as _sf
+
+    by_tts = {int(row["index"]): row for row in tts_items}
+    by_align = {int(row["index"]): row for row in aligned_rows}
+    missing, silent, unplaced, truncated, rows_out = [], [], [], [], []
+    for item in items:
+        idx = int(item["index"])
+        line_no = idx + 1
+        tts_row = by_tts.get(idx)
+        status = "ok"
+        tts_path = Path(str((tts_row or {}).get("tts_audio", "") or ""))
+        if tts_row is None or not tts_path.is_file():
+            missing.append(line_no)
+            status = "missing_tts"
+        else:
+            try:
+                audio, _rate = _sf.read(str(tts_path), dtype="float32", always_2d=True)
+                finite = audio.size > 0 and bool(_np.isfinite(audio).all())
+                peak = float(_np.max(_np.abs(audio))) if finite else 0.0
+            except Exception:
+                finite, peak = False, 0.0
+            if not finite or peak < 1e-4:
+                silent.append(line_no)
+                status = "silent_tts"
+        align_row = by_align.get(idx)
+        if align_row is None or float(align_row.get("placed_end_seconds", 0.0) or 0.0) <= float(
+            align_row.get("placed_start_seconds", 0.0) or 0.0
+        ):
+            unplaced.append(line_no)
+            if status == "ok":
+                status = "unplaced"
+        elif align_row.get("overrun_truncated"):
+            truncated.append(line_no)
+            if status == "ok":
+                status = "truncated"
+        rows_out.append({"line": line_no, "start": item.get("start"), "end": item.get("end"), "status": status})
+    report = {
+        "source_lines": len(items),
+        "missing_tts": missing,
+        "silent_tts": silent,
+        "unplaced": unplaced,
+        "truncated": truncated,
+        "lines": rows_out,
+        "ok": not (missing or silent or unplaced or truncated),
+    }
+    write_json(report_path, report)
+    if not report["ok"]:
+        raise RuntimeError(
+            "Line coverage audit failed (no subtitle line may be dropped): "
+            f"missing_tts={missing} silent_tts={silent} unplaced={unplaced} truncated={truncated}. "
+            f"Details: {report_path}"
+        )
+    print(f"[line-coverage] all {len(items)} dialogue line(s) have placed, audible, untruncated audio.", flush=True)
+    return report
+
+
 def _original_speech_intervals(
     subtitles: Path,
     video_duration: float,
@@ -4045,6 +4108,7 @@ def _main_impl() -> None:
         raise RuntimeError("Alignment QA failed: one or more translated lines were not placed on the audio timeline.")
     if [row["index"] for row in tts_items] != expected_indices:
         raise RuntimeError("TTS QA failed: synthesized dialogue IDs do not cover every translated line.")
+    _audit_line_coverage(items, tts_items, aligned_rows, STAGE_DIRS["alignment"] / "line_coverage_audit.json")
     final_subtitles = parse_srt(final_srt)
     if len(final_subtitles) != len(expected_indices):
         raise RuntimeError(

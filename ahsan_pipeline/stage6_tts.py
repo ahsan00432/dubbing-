@@ -3055,15 +3055,56 @@ def _synthesize_tts_with_silence_recovery(
     generation_attempt: int,
 ) -> list[dict]:
     if _MAYA2_DIRECT_ONLY:
-        # Maya2-direct: one raw synthesis pass per line; no silence regeneration.
-        return _synthesize_tts_items(
-            items,
-            references,
-            output_dir,
-            generation_steps,
-            generation_attempt,
-            allow_silent_audio=True,
-        )
+        # Maya2-direct: every subtitle line must yield audible speech.  Each
+        # silent/empty line is re-rendered with a new seed (new attempt
+        # number); after the bounded retries the run fails loudly instead of
+        # shipping a gap.
+        _direct_max_attempts = 3
+        _direct_final: dict[int, dict] = {}
+        _direct_pending = list(items)
+        for _direct_try in range(_direct_max_attempts):
+            if not _direct_pending:
+                break
+            _direct_dir = (
+                output_dir
+                if _direct_try == 0
+                else output_dir / f"direct_retry_{_direct_try}"
+            )
+            _direct_generated = _synthesize_tts_items(
+                _direct_pending,
+                references,
+                _direct_dir,
+                generation_steps,
+                generation_attempt + _direct_try,
+                allow_silent_audio=True,
+            )
+            for _row in _direct_generated:
+                _idx = int(_row["index"])
+                _audio, _ = sf.read(str(_row["tts_audio"]), dtype="float32", always_2d=True)
+                _audible = (
+                    _audio.size > 0
+                    and bool(np.isfinite(_audio).all())
+                    and float(np.max(np.abs(_audio))) >= 1e-4
+                )
+                if _audible:
+                    _direct_final[_idx] = _row
+                else:
+                    print(
+                        f"[maya2-direct] line {_idx + 1} was silent on attempt "
+                        f"{_direct_try + 1}; re-rendering with a new seed.",
+                        flush=True,
+                    )
+            _direct_pending = [
+                i for i in _direct_pending if int(i["index"]) not in _direct_final
+            ]
+        if _direct_pending:
+            raise RuntimeError(
+                "Maya2-direct: no audible speech after "
+                f"{_direct_max_attempts} attempts for subtitle line(s) "
+                f"{sorted(int(i['index']) + 1 for i in _direct_pending)}; "
+                "refusing to ship a silent gap."
+            )
+        return [_direct_final[int(i["index"])] for i in sorted(items, key=lambda r: int(r["index"]))]
     generated = _synthesize_tts_items(
         items,
         references,
