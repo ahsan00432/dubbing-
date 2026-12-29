@@ -42,6 +42,7 @@ import numpy as np
 import soundfile as sf
 from tqdm.auto import tqdm
 
+from config import MAYA2_DIRECT_ONLY as _MAYA2_DIRECT_ONLY  # Maya2-direct master switch
 from config import (
     STAGE_DIRS,
     OUTPUT_ROOT,
@@ -3053,6 +3054,16 @@ def _synthesize_tts_with_silence_recovery(
     generation_steps: int,
     generation_attempt: int,
 ) -> list[dict]:
+    if _MAYA2_DIRECT_ONLY:
+        # Maya2-direct: one raw synthesis pass per line; no silence regeneration.
+        return _synthesize_tts_items(
+            items,
+            references,
+            output_dir,
+            generation_steps,
+            generation_attempt,
+            allow_silent_audio=True,
+        )
     generated = _synthesize_tts_items(
         items,
         references,
@@ -5272,8 +5283,11 @@ def _synthesize_unified_batch(
                             )
                         )
                         samples = _level_match_audio(samples)
-                        cadence_rate = _source_cadence_tts_rate(item, profile)
-                        samples = _apply_cadence_tts_rate(samples, TTS_SAMPLE_RATE, cadence_rate)
+                        cadence_rate = (
+                            1.0 if _MAYA2_DIRECT_ONLY else _source_cadence_tts_rate(item, profile)
+                        )
+                        if not _MAYA2_DIRECT_ONLY:
+                            samples = _apply_cadence_tts_rate(samples, TTS_SAMPLE_RATE, cadence_rate)
                         item["source_cadence_tts_rate"] = round(cadence_rate, 4)
                         _pitch_ok = True
                         try:
@@ -5300,7 +5314,11 @@ def _synthesize_unified_batch(
                         except Exception:
                             _slot_fit_sec = 0.0
                         _dur_fit_sec = len(samples) / TTS_SAMPLE_RATE if TTS_SAMPLE_RATE else 0.0
-                        if _slot_fit_sec > 0.25 and _dur_fit_sec > _slot_fit_sec * 1.08:
+                        if (
+                            not _MAYA2_DIRECT_ONLY
+                            and _slot_fit_sec > 0.25
+                            and _dur_fit_sec > _slot_fit_sec * 1.08
+                        ):
                             _fit_rate = float(min(_dur_fit_sec / (_slot_fit_sec * 1.02), 1.40))
                             if _fit_rate > 1.01:
                                 samples = _apply_cadence_tts_rate(

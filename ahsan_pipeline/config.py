@@ -1940,3 +1940,42 @@ ENABLE_MICRO_CADENCE_STABILIZER = _tr21_flag("AHSAN_ENABLE_MICRO_CADENCE_STABILI
 ENABLE_SYLLABLE_NUCLEUS_WARPING = _tr21_flag("AHSAN_ENABLE_SYLLABLE_NUCLEUS_WARPING")
 ENABLE_EARLY_REFLECTION_GLUE = _tr21_flag("AHSAN_ENABLE_EARLY_REFLECTION_GLUE")
 ENABLE_PSYCHOACOUSTIC_LIMITER = _tr21_flag("AHSAN_ENABLE_PSYCHOACOUSTIC_LIMITER")
+
+
+# ---------------------------------------------------------------------------
+# MAYA2-DIRECT MODE (master switch, evaluated last so it overrides the run
+# configuration and every per-round flag above).  When on, every realism /
+# enhancement ENABLE_* flag is forced off and the stages take their direct
+# paths: Stage 6 = one raw Maya2 pass per line (no QA/silence regeneration,
+# no cadence or duration stretch, no raw-take tremor retries); Stage 7 = each
+# line placed at its subtitle start, unstretched; Stage 8 = resample only;
+# Stage 9 = plain dialogue + background mix (no ducking, no suppression).
+# Stage 10 (mux) is untouched.  Set AHSAN_MAYA2_DIRECT_ONLY=0 to restore the
+# full realism chain.
+# ---------------------------------------------------------------------------
+MAYA2_DIRECT_ONLY = os.environ.get(
+    "AHSAN_MAYA2_DIRECT_ONLY", "0"
+).strip().lower() in {"1", "true", "yes", "on"}
+
+# Structural (non-realism) switches that must keep their values.
+_MAYA2_DIRECT_KEEP_FLAGS = frozenset({
+    "ENABLE_DUAL_GPU_TRANSLATION",
+    "ENABLE_VIDEO_DIARIZATION",
+    "ENABLE_AV_DIARIZATION_MERGE",
+    "ENABLE_DIARIZATION_PROFILING_AUDIT",
+})
+
+if MAYA2_DIRECT_ONLY:
+    for _direct_name in list(globals()):
+        if (
+            _direct_name.startswith("ENABLE_")
+            and _direct_name not in _MAYA2_DIRECT_KEEP_FLAGS
+            and isinstance(globals()[_direct_name], bool)
+        ):
+            globals()[_direct_name] = False
+    ENABLE_VISUAL_LIPSYNC = False
+    print(
+        "[maya2-direct] MAYA2_DIRECT_ONLY=1: all realism upgrades disabled; "
+        "raw Maya2 TTS placed directly.",
+        flush=True,
+    )

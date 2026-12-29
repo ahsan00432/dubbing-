@@ -3988,6 +3988,18 @@ def run(
     spoken_word_intervals: list[dict[str, float]] | None = None,
 ) -> Path:
     """Non-breaking Stage 9 entry point; every failure has a finite fallback."""
+    from config import MAYA2_DIRECT_ONLY as _maya2_direct_on
+
+    if _maya2_direct_on:
+        # Maya2-direct: plain dialogue + background sum (no ducking, suppression,
+        # auto-gain or DSP).  Same finite fallback mixer, writing the same file.
+        print("[maya2-direct] Stage 9: plain dialogue + background mix.", flush=True)
+        return _write_fallback_mix(
+            background_path,
+            dubbed_vocals_path,
+            video_duration,
+            STAGE_DIRS["mix"] / "final_mix.wav",
+        )
     try:
         return _run_unsafe(
             background_path,

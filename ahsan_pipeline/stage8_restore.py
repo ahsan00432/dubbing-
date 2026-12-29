@@ -979,6 +979,21 @@ def _theatrical_apply_effort(audio: np.ndarray, sample_rate: int) -> np.ndarray:
 def run(aligned_audio: Path) -> Path:
     output = STAGE_DIRS["restore"] / "dubbed_vocals_48k.wav"
     output.parent.mkdir(parents=True, exist_ok=True)
+    from config import MAYA2_DIRECT_ONLY as _maya2_direct_on
+
+    if _maya2_direct_on:
+        # Maya2-direct: resample to 48 kHz stereo only; no restoration / DSP.
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(aligned_audio),
+                "-af", "aresample=48000", "-ac", "2", "-ar", "48000",
+                "-c:a", "pcm_s16le", str(output),
+            ],
+            check=True,
+        )
+        print("[maya2-direct] Stage 8: resample only (no restoration).", flush=True)
+        return output
     info = sf.info(str(aligned_audio))
     duration = info.duration
     # Round-13 unified DSP graph (additive, gated): compile Stage 8's active

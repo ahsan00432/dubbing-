@@ -740,8 +740,100 @@ def write_srt(items: list[dict], path: Path, *, translated: bool) -> None:
     path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
 
 
+def _run_maya2_direct(items: list[dict], video_duration: float) -> Path:
+    """Maya2-direct Stage 7: place each raw clip at its subtitle start.
+
+    No stretch, no clause alignment, no overrun ladder, no gap borrowing.
+    Clips may overlap; a short fade hides edges.  Writes the same timeline
+    file and alignment_report.json rows that the rest of the pipeline reads.
+    """
+    import soundfile as _sf_direct
+    from scipy.signal import resample_poly as _resample_poly
+
+    try:
+        duration_seconds = float(video_duration)
+        if not np.isfinite(duration_seconds) or duration_seconds <= 0:
+            duration_seconds = 1.0
+    except Exception:
+        duration_seconds = 1.0
+    stage_dir = STAGE_DIRS["alignment"]
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    output_path = stage_dir / "dubbed_vocals_24000.wav"
+    timeline = np.zeros((max(1, int(duration_seconds * TTS_SAMPLE_RATE)), 2), dtype=np.float32)
+    rows = []
+    fade = max(1, int(0.010 * TTS_SAMPLE_RATE))
+    for item in sorted(items, key=lambda row: int(row.get("index", 0))):
+        index = int(item.get("index", 0))
+        start_s = float(item.get("start", 0.0) or 0.0)
+        end_s = float(item.get("end", start_s) or start_s)
+        slot = max(0.0, end_s - start_s)
+        wav_path = Path(str(item.get("tts_audio", "") or ""))
+        audio = np.zeros((0, 2), dtype=np.float32)
+        sample_rate = TTS_SAMPLE_RATE
+        if wav_path.is_file():
+            try:
+                data, sample_rate = _sf_direct.read(str(wav_path), dtype="float32", always_2d=True)
+                audio = np.nan_to_num(data, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
+                if audio.shape[1] == 1:
+                    audio = np.repeat(audio, 2, axis=1)
+                elif audio.shape[1] > 2:
+                    audio = audio[:, :2]
+            except Exception as exc:
+                audio_realism.warn(f"Maya2-direct: unreadable clip {index + 1} ({type(exc).__name__}: {exc}).")
+                audio = np.zeros((0, 2), dtype=np.float32)
+        if audio.size and sample_rate != TTS_SAMPLE_RATE:
+            audio = _resample_poly(audio, TTS_SAMPLE_RATE, int(sample_rate), axis=0).astype(np.float32)
+        raw_seconds = len(audio) / TTS_SAMPLE_RATE if len(audio) else 0.0
+        placed_start = max(0, int(round(start_s * TTS_SAMPLE_RATE)))
+        if audio.size:
+            length = min(len(audio), max(0, len(timeline) - placed_start))
+            clip = audio[:length].copy()
+            if len(clip) > 2 * fade:
+                clip[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+                clip[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
+            timeline[placed_start:placed_start + length] += clip
+            placed_end = placed_start + length
+        else:
+            placed_end = placed_start
+        rows.append({
+            "index": index,
+            "target_seconds": round(slot, 3),
+            "raw_seconds": round(raw_seconds, 4),
+            "rendered_seconds": round(raw_seconds, 3),
+            "rate": 1.0,
+            "effective_stretch_ratio": 1.0 if raw_seconds > 0 else None,
+            "stretch_backend": "none_maya2_direct",
+            "centered_in_slot": False,
+            "overrun_tier": "maya2_direct",
+            "overrun_truncated": False,
+            "placed_start_seconds": round(placed_start / TTS_SAMPLE_RATE, 3),
+            "placed_end_seconds": round(placed_end / TTS_SAMPLE_RATE, 3),
+            "preceding_gap_seconds": 0.0,
+        })
+    timeline = np.clip(np.nan_to_num(timeline, copy=False), -0.891, 0.891).astype(np.float32)
+    _sf_direct.write(str(output_path), timeline, TTS_SAMPLE_RATE, subtype="PCM_16")
+    write_json(
+        stage_dir / "alignment_report.json",
+        {
+            "mode": "maya2_direct",
+            "lines": sorted(rows, key=lambda row: row["index"]),
+            "line_count": len(items),
+            "overlap_policy": {"type": "overlap_allowed_no_stretch"},
+        },
+    )
+    print(
+        f"[maya2-direct] placed {len(rows)} raw Maya2 line(s) unstretched on the timeline.",
+        flush=True,
+    )
+    return output_path
+
+
 def run(items: list[dict], video_duration: float) -> Path:
     """Align every line with per-line exception isolation and stretch diagnostics."""
+    from config import MAYA2_DIRECT_ONLY as _maya2_direct_on
+
+    if _maya2_direct_on:
+        return _run_maya2_direct(items, video_duration)
     try:
         duration_seconds = float(video_duration)
         if not np.isfinite(duration_seconds) or duration_seconds <= 0:
