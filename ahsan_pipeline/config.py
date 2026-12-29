@@ -71,6 +71,7 @@ if configured_target_name and configured_target_name.casefold() != TARGET_LANGUA
 URDU_CHARACTER_GLOSSARY = {
     "Sencer": "سنجر",
     "Ahmed Sencer": "احمد سنجر",
+    "Ahmed": "احمد",
     "Meliksah": "ملک شاہ",
     "Malik Shah": "ملک شاہ",
     "Melik Shah": "ملک شاہ",
@@ -114,6 +115,7 @@ URDU_CHARACTER_GLOSSARY = {
 HINDI_CHARACTER_GLOSSARY = {
     "Sencer": "सेंजर",
     "Ahmed Sencer": "अहमद सेंजर",
+    "Ahmed": "अहमद",
     "Meliksah": "मलिक शाह",
     "Malik Shah": "मलिक शाह",
     "Melik Shah": "मलिक शाह",

@@ -349,6 +349,26 @@ def _locked_names_for_item(item: dict, profiles: dict, target_language: str) -> 
                 "kind": "glossary",
                 "_pos": position,
             })
+        # 1b) Religious / sacred terms: locked to their established
+        # pronunciation-preserving spelling (Allah, Inshallah, Quran, ...).
+        # Registered before the capitalised-name fallback so "Allah" is never
+        # transliterated by sound instead.
+        try:
+            from religious_terms import religious_term_hits as _rel_hits
+
+            for hit in _rel_hits(source_text, target_language):
+                folded_key = _fold_name_key(hit["source_form"])
+                if not folded_key or folded_key in accepted_keys:
+                    continue
+                accepted_keys.add(folded_key)
+                accepted.append({
+                    "source_form": hit["source_form"],
+                    "target_form": hit["target_form"],
+                    "kind": hit["kind"],
+                    "_pos": folded_source.find(folded_key),
+                })
+        except Exception:
+            pass
         # 2) Character-profile names and aliases present in the line.
         profile_names: list[str] = []
         if isinstance(profiles, dict):
@@ -1052,6 +1072,7 @@ def _localization_system_prompt(
         "so it flows as a direct spoken reply to the previous lines in the rolling scene context, matching gender grammar, continuing split sentences seamlessly, and adapting idioms into natural spoken dialogue without ever losing content. "
         "Use the previous five source/translated turns, upcoming two source turns, character profiles, scene glossary, locked_proper_nouns and pronoun-register lock to preserve intent, relationships, address, gender agreement and plot continuity. "
         "FIDELITY LAWS \u2014 these outrank brevity, speed and duration: (1) Translate the ENTIRE line: every clause, noun, verb, adjective, number, negation and question in the source must survive in the target; never summarise, abbreviate, merge or drop a clause, and never drop a content word to save time \u2014 if the slot is short, choose shorter equivalent words, never less meaning, and let duration overflow rather than lose content. (2) Preserve exactly who does what to whom: subject, object, agency, tense and aspect, modality (must/may/will/can), and polarity \u2014 a negation, refusal or prohibition must never become an affirmation nor the reverse; a question must stay a question, an order a command, a promise a promise. (3) Person names, place names, titles/honorifics and distinctive nouns are never translated for their dictionary meaning and never replaced by pronouns or generic words (he/she/they/the king/the man/the city): write every locked name exactly with the locked_proper_nouns spelling for that line, keep titles attached to the name, and for a name with no locked spelling transliterate it faithfully and use that one spelling consistently across the whole episode \u2014 different characters keep different names and the same character keeps the same spelling in every line. Render kinship and address words (mother, brother, ustad, begum, sahib, sultan, hatun) by their true meaning and register, never silently generalise them. (4) Preserve every number, date, age, quantity and time exactly, spelled as natural spoken target-language words. (5) Render idioms and cultural references by their true meaning in natural target speech \u2014 never word-for-word nonsense and never a vaguer different meaning; when naturalness and exact meaning conflict, exact meaning wins. (6) Add nothing: no new politeness, insults, threats, explanations, names or facts that the source does not contain, and never soften or strengthen the source force, emotion or register. "
+        "(7) Religious and sacred words (Allah, Allahu Akbar, Inshallah, Mashallah, Bismillah, Quran, namaz, ramazan, iftar, hadith, cennet, cehennem, kabe, peygamber, imam, dua, ezan, hac) keep their established pronunciation: write each one with its locked spelling (the locked_proper_nouns entry for that line), never translate their meaning, never replace them with a generic word, and keep formulaic phrases such as inshallah or mashallah verbatim. "
         "Within those laws, prefer short, speakable, everyday phrasing. Translate directly from the original dialogue; use any target-language draft only as a meaning aid and correct it wherever it drops, adds or changes content. Do not translate through English or another intermediate language. "
         + target_style
         + " Spell numbers, dates, and times as natural spoken target-language words. "
