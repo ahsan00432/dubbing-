@@ -280,7 +280,7 @@ def _transliterate_latin_name(name: str, target_language: str) -> str:
 _NAME_BLOCKLIST_FOLDED = {
     _fold_name_key(word)
     for word in (
-        "ben sen o biz siz onlar ne bu şu ama fakat ve veya bir de da ki mi mı mu mü evet hayır tamam peki şimdi sonra bugün yarın dün burada orada neden nasıl niçin kim kimi kime herkes kimse şey adam kadın insan çocuk bugün yine hiç çok daha en hep hiçbiri belki çünkü eğer ister gel git bak demez der dedi diyor dedim geldim gitti tamamdır".split()
+        "ben sen o biz siz onlar ne bu şu ama fakat ve veya bir de da ki mi mı mu mü evet hayır tamam peki şimdi sonra bugün yarın dün burada orada neden nasıl niçin kim kimi kime herkes kimse şey adam kadın insan çocuk bugün yine hiç çok daha en hep hiçbiri belki çünkü eğer ister gel git bak demez der dedi diyor dedim geldim gitti tamamdır anne anneciğim annem ana anacığım baba babam babacığım abi ablam abla kardeş kardeşim amca dayı dayi teyze hala dede nine oğlum oglum kızım kizim eşim esim karım karim efendim valla hacı hoca".split()
         + "the a an i you he she it we they what when where why how who this that and but if then now today tomorrow yesterday please yes no well suppose".split()
     )
 }
@@ -314,37 +314,69 @@ def _glossary_subsequence_target(folds: list, glossary: dict) -> str:
 
 
 
-# ---- Religious / sacred locked terms (kept in this module to keep the cell payload at 70 files)
-# (source tokens as they appear in Turkish / Arabic-origin subtitles, ur, hi)
-RELIGIOUS_TERM_ENTRIES: tuple[tuple[tuple[str, ...], str, str], ...] = (
-    # Formulaic phrases first so longer sequences win over their parts.
+# ---- Locked religious / sacred expressions and preserved nouns.
+# Each entry: (token regex matched against the folded token, or a tuple of
+# regexes for a multi-word phrase, Urdu spelling, Hindi spelling).  Regexes
+# accept common romanisation variants (inshallah / inshaallah / insallah,
+# ameen / amin spellings, alhamdulillah / elhamdulillah ...), so one entry
+# covers every spelling a subtitle writer uses.  Folding removes apostrophes,
+# hyphens, diacritics and case first, so patterns are written folded.
+_RELIGIOUS_TERM_ENTRIES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    # Multi-word formulae first (longest sequence wins).
     (("allahu", "ekber"), "اللہ اکبر", "अल्लाहु अकबर"),
     (("allahu", "akbar"), "اللہ اکبر", "अल्लाहु अकबर"),
-    (("insallah",), "انشاء اللہ", "इंशाअल्लाह"),
-    (("inshallah",), "انشاء اللہ", "इंशाअल्लाह"),
-    (("masallah",), "ماشاء اللہ", "माशाअल्लाह"),
-    (("mashallah",), "ماشاء اللہ", "माशाअल्लाह"),
-    (("bismillah",), "بسم اللہ", "बिस्मिल्लाह"),
-    (("allah",), "اللہ", "अल्लाह"),
-    (("kuran",), "قرآن", "क़ुरआन"),
-    (("quran",), "قرآن", "क़ुरआन"),
-    (("namaz",), "نماز", "नमाज़"),
-    (("ramazan",), "رمضان", "रमज़ान"),
-    (("ramadan",), "رمضان", "रमज़ान"),
-    (("iftar",), "افطار", "इफ़्तार"),
-    (("hadis",), "حدیث", "हदीस"),
-    (("hadith",), "حدیث", "हदीस"),
-    (("ayet",), "آیت", "आयत"),
-    (("kabe",), "کعبہ", "काबा"),
-    (("cennet",), "جنت", "जन्नत"),
-    (("cehennem",), "جہنم", "जहन्नम"),
-    (("peygamber",), "پیغمبر", "पैगंबर"),
-    (("cuma",), "جمعہ", "जुमा"),
-    (("bayram",), "عید", "ईद"),
-    (("ezan",), "اذان", "अज़ान"),
-    (("dua",), "دعا", "दुआ"),
-    (("imam",), "امام", "इमाम"),
-    (("hac",), "حج", "हज"),
+    (("ya", "rabbi"), "یا رب", "या रब्बी"),
+    (("hazreti",), "حضرت", "हज़रत"),
+    (("hamdolsun",), "الحمد للہ", "अल्हमदुलिल्लाह"),
+    (("hamdulillah",), "الحمد للہ", "अल्हमदुलिल्लाह"),
+)
+# Single-token patterns (regex, fullmatch on folded token).
+_RELIGIOUS_PATTERN_ENTRIES: tuple[tuple[str, str, str], ...] = (
+    (r"ins(?:h)?a{1,2}l{1,2}a?h", "انشاء اللہ", "इंशाअल्लाह"),        # inshallah, inshaallah, insallah
+    (r"ma(?:s|sh)a{1,2}l{1,2}a?h", "ماشاء اللہ", "माशाअल्लाह"),      # mashallah, masallah
+    (r"subh?anal{1,2}ah", "سبحان اللہ", "सुब्हानअल्लाह"),           # subhanallah
+    (r"(?:al|el)hamdu?li?l{1,2}ah", "الحمد للہ", "अल्हमदुलिल्लाह"), # alhamdulillah, elhamdulillah
+    (r"ast[ae]ghf?i?rul{1,2}ah", "استغفر اللہ", "अस्तग़फ़िरुल्लाह"),   # astaghfirullah
+    (r"bismil{1,2}ah", "بسم اللہ", "बिस्मिल्लाह"),                   # bismillah
+    (r"allah", "اللہ", "अल्लाह"),
+    (r"[wvb]?all?ahi", "والله", "वल्लाही"),                        # wallahi, vallahi, billahi
+    (r"am(?:e|ie|ii)?e?n|aamiin|aameen", "آمین", "आमीन"),            # ameen, amien, aamiin
+    (r"kuran|quran|koran", "قرآن", "क़ुरआन"),
+    (r"namaz", "نماز", "नमाज़"),
+    (r"ramazan|ramadan", "رمضان", "रमज़ान"),
+    (r"iftar", "افطار", "इफ़्तार"),
+    (r"hadis|hadith", "حدیث", "हदीस"),
+    (r"ayet", "آیت", "आयत"),
+    (r"kabe", "کعبہ", "काबा"),
+    (r"cennet", "جنت", "जन्नत"),
+    (r"cehennem", "جہنم", "जहन्नम"),
+    (r"peygamber", "پیغمبر", "पैगंबर"),
+    (r"cuma", "جمعہ", "जुमा"),
+    (r"bayram", "عید", "ईद"),
+    (r"ezan", "اذان", "अज़ान"),
+    (r"dua", "دعا", "दुआ"),
+    (r"imam", "امام", "इमाम"),
+    (r"hac", "حج", "हज"),
+    (r"tevbe|tovbe|tauba|tawba|tobe", "توبہ", "तौबा"),
+    (r"hafiz|hafez", "حافظ", "हाफ़िज़"),
+)
+# Titles and address nouns that must stay as the same noun (never translated
+# for meaning): (regex, Urdu spelling, Hindi spelling).
+_PRESERVED_NOUN_PATTERNS: tuple[tuple[str, str, str], ...] = (
+    (r"hatun|hatun?", "خاتون", "ख़ातून"),
+    (r"khatun", "خاتون", "ख़ातून"),
+    (r"sultan", "سلطان", "सुल्तान"),
+    (r"begum|begam", "بیگم", "बेगम"),
+    (r"bey|beg", "بیگ", "बेग"),
+    (r"pasha|paşa", "پاشا", "पाशा"),
+    (r"sahib|sahip", "صاحب", "साहब"),
+    (r"efendi|effendi", "افندی", "एफ़ेंदी"),
+    (r"agha|aga|ağa", "آغا", "आग़ा"),
+    (r"khan|han", "خان", "ख़ान"),
+    (r"hanim|hanum|khanum|hanım", "خانم", "ख़ानम"),
+    (r"emir|amir|emîr", "امیر", "अमीर"),
+    (r"sheikh|seyh|şeyh", "شیخ", "शेख़"),
+    (r"ustad", "استاد", "उस्ताद"),
 )
 
 _RELIGIOUS_TOKEN_RE = re.compile(r"[^\W_]+", re.UNICODE)
@@ -363,11 +395,27 @@ def _religious_fold_token(token: str) -> str:
     return "".join(out)
 
 
-def _religious_term_hits(source_text: str, target_language: str) -> list[dict]:
-    """Return locked religious terms found in one source line.
+_COMPILED_RELIGIOUS = None
+_COMPILED_PRESERVED = None
 
-    Each hit: {"source_form", "target_form", "kind": "religious", "_pos"}.
-    Overlapping entries are resolved longest-first; a token is used once.
+
+def _compiled_religious_patterns():
+    global _COMPILED_RELIGIOUS, _COMPILED_PRESERVED
+    if _COMPILED_RELIGIOUS is None:
+        _COMPILED_RELIGIOUS = [
+            (re.compile(p), ur, hi) for p, ur, hi in _RELIGIOUS_PATTERN_ENTRIES
+        ]
+        _COMPILED_PRESERVED = [
+            (re.compile(p), ur, hi) for p, ur, hi in _PRESERVED_NOUN_PATTERNS
+        ]
+    return _COMPILED_RELIGIOUS, _COMPILED_PRESERVED
+
+
+def _religious_term_hits(source_text: str, target_language: str) -> list[dict]:
+    """Locked religious expressions and preserved title nouns in one line.
+
+    Each hit: {"source_form", "target_form", "kind", "_pos"}.  A token is
+    claimed by at most one hit (multi-word phrases first, then patterns).
     """
     try:
         is_urdu = str(target_language or "").casefold() in {"ur", "urdu"}
@@ -375,23 +423,35 @@ def _religious_term_hits(source_text: str, target_language: str) -> list[dict]:
         folded = [_religious_fold_token(t) for t in raw_tokens]
         used = [False] * len(folded)
         hits: list[dict] = []
+
+        def _claim(start: int, length: int, target: str, kind: str) -> None:
+            for i in range(start, start + length):
+                used[i] = True
+            hits.append({
+                "source_form": " ".join(raw_tokens[start:start + length]),
+                "target_form": target,
+                "kind": kind,
+                "_pos": start,
+            })
+
         for seq, ur_form, hi_form in sorted(
-            RELIGIOUS_TERM_ENTRIES, key=lambda e: -len(e[0])
+            _RELIGIOUS_TERM_ENTRIES, key=lambda e: -len(e[0])
         ):
             n = len(seq)
             for start in range(0, len(folded) - n + 1):
-                if tuple(folded[start:start + n]) != seq:
+                if tuple(folded[start:start + n]) != seq or any(used[start:start + n]):
                     continue
-                if any(used[start:start + n]):
+                _claim(start, n, ur_form if is_urdu else hi_form, "religious")
+
+        religious, preserved = _compiled_religious_patterns()
+        for kind, table in (("religious", religious), ("preserved_noun", preserved)):
+            for index, token in enumerate(folded):
+                if used[index] or not token:
                     continue
-                for i in range(start, start + n):
-                    used[i] = True
-                hits.append({
-                    "source_form": " ".join(raw_tokens[start:start + n]),
-                    "target_form": ur_form if is_urdu else hi_form,
-                    "kind": "religious",
-                    "_pos": start,
-                })
+                for pattern, ur_form, hi_form in table:
+                    if pattern.fullmatch(token):
+                        _claim(index, 1, ur_form if is_urdu else hi_form, kind)
+                        break
         hits.sort(key=lambda h: h["_pos"])
         return hits
     except Exception:
@@ -1154,8 +1214,8 @@ def _localization_system_prompt(
         f"Source language: {source_language_name} ({source_language}). Translate line i "
         "so it flows as a direct spoken reply to the previous lines in the rolling scene context, matching gender grammar, continuing split sentences seamlessly, and adapting idioms into natural spoken dialogue without ever losing content. "
         "Use the previous five source/translated turns, upcoming two source turns, character profiles, scene glossary, locked_proper_nouns and pronoun-register lock to preserve intent, relationships, address, gender agreement and plot continuity. "
-        "FIDELITY LAWS \u2014 these outrank brevity, speed and duration: (1) Translate the ENTIRE line: every clause, noun, verb, adjective, number, negation and question in the source must survive in the target; never summarise, abbreviate, merge or drop a clause, and never drop a content word to save time \u2014 if the slot is short, choose shorter equivalent words, never less meaning, and let duration overflow rather than lose content. (2) Preserve exactly who does what to whom: subject, object, agency, tense and aspect, modality (must/may/will/can), and polarity \u2014 a negation, refusal or prohibition must never become an affirmation nor the reverse; a question must stay a question, an order a command, a promise a promise. (3) Person names, place names, titles/honorifics and distinctive nouns are never translated for their dictionary meaning and never replaced by pronouns or generic words (he/she/they/the king/the man/the city): write every locked name exactly with the locked_proper_nouns spelling for that line, keep titles attached to the name, and for a name with no locked spelling transliterate it faithfully and use that one spelling consistently across the whole episode \u2014 different characters keep different names and the same character keeps the same spelling in every line. Render kinship and address words (mother, brother, ustad, begum, sahib, sultan, hatun) by their true meaning and register, never silently generalise them. (4) Preserve every number, date, age, quantity and time exactly, spelled as natural spoken target-language words. (5) Render idioms and cultural references by their true meaning in natural target speech \u2014 never word-for-word nonsense and never a vaguer different meaning; when naturalness and exact meaning conflict, exact meaning wins. (6) Add nothing: no new politeness, insults, threats, explanations, names or facts that the source does not contain, and never soften or strengthen the source force, emotion or register. "
-        "(7) Religious and sacred words (Allah, Allahu Akbar, Inshallah, Mashallah, Bismillah, Quran, namaz, ramazan, iftar, hadith, cennet, cehennem, kabe, peygamber, imam, dua, ezan, hac) keep their established pronunciation: write each one with its locked spelling (the locked_proper_nouns entry for that line), never translate their meaning, never replace them with a generic word, and keep formulaic phrases such as inshallah or mashallah verbatim. "
+        "FIDELITY LAWS \u2014 these outrank brevity, speed and duration: (1) Translate the ENTIRE line: every clause, noun, verb, adjective, number, negation and question in the source must survive in the target; never summarise, abbreviate, merge or drop a clause, and never drop a content word to save time \u2014 if the slot is short, choose shorter equivalent words, never less meaning, and let duration overflow rather than lose content. (2) Preserve exactly who does what to whom: subject, object, agency, tense and aspect, modality (must/may/will/can), and polarity \u2014 a negation, refusal or prohibition must never become an affirmation nor the reverse; a question must stay a question, an order a command, a promise a promise. (3) Person names, place names, titles/honorifics and distinctive nouns are never translated for their dictionary meaning and never replaced by pronouns or generic words (he/she/they/the king/the man/the city): write every locked name exactly with the locked_proper_nouns spelling for that line, keep titles attached to the name, and for a name with no locked spelling transliterate it faithfully and use that one spelling consistently across the whole episode \u2014 different characters keep different names and the same character keeps the same spelling in every line. Render kinship words (mother, brother, sister, father) by their true meaning and register, never silently generalise them; but keep titles and address nouns (hatun, khatun, sultan, begum, bey, pasha, sahib, efendi, agha, khan, hanim, emir, sheikh, ustad) as the same noun in the target script, never translated to their dictionary meaning. (4) Preserve every number, date, age, quantity and time exactly, spelled as natural spoken target-language words. (5) Render idioms and cultural references by their true meaning in natural target speech \u2014 never word-for-word nonsense and never a vaguer different meaning; when naturalness and exact meaning conflict, exact meaning wins. (6) Add nothing: no new politeness, insults, threats, explanations, names or facts that the source does not contain, and never soften or strengthen the source force, emotion or register. "
+        "(7) Religious and sacred words (Allah, Allahu Akbar, Inshallah, Mashallah, Bismillah, Quran, namaz, ramazan, iftar, hadith, cennet, cehennem, kabe, peygamber, imam, dua, ezan, hac) keep their established pronunciation: write each one with its locked spelling (the locked_proper_nouns entry for that line), never translate their meaning, never replace them with a generic word, and keep every formulaic phrase verbatim in its locked spelling (inshallah / inshaallah, mashallah, subhanallah, alhamdulillah, astaghfirullah, bismillah, wallahi, tevbe, ameen, hafiz, ya rabbi, hazreti). "
         "Within those laws, prefer short, speakable, everyday phrasing. Translate directly from the original dialogue; use any target-language draft only as a meaning aid and correct it wherever it drops, adds or changes content. Do not translate through English or another intermediate language. "
         + target_style
         + " Spell numbers, dates, and times as natural spoken target-language words. "
