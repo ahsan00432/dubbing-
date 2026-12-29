@@ -189,8 +189,8 @@ TTS_COMPRESSION_THRESHOLD_DB = -24.0
 TTS_COMPRESSION_RATIO = 2.6
 TTS_PRESENCE_BOOST_DB = 1.1
 ENABLE_AUTO_TTS_BG_GAIN = True
-TTS_TARGET_BG_MARGIN_DB = 10.0  # Raised 7.5 -> 10.0: dialogue was -6 dB vs bed (ducking off)
-TTS_AUTO_GAIN_MAX_DB = 14.0  # Raised 9.0 -> 14.0: gain cap was hit, dialogue stayed buried
+TTS_TARGET_BG_MARGIN_DB = 7.5  # User profile: lifted 6.5 -> 7.5 (ducking off)
+TTS_AUTO_GAIN_MAX_DB = 9.0  # User profile: lifted 8.0 -> 9.0 (ducking off)
 TTS_VOCAL_GAIN_DB = 0.0
 MAINS_HUM_HZ = 150.0
 
