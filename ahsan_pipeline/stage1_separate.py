@@ -1066,8 +1066,8 @@ def _cascaded_dereverb_subtraction(
         dry = np.clip(dry, -0.999, 0.999)
         dry_tmp = vocals_path.with_name(vocals_path.name + ".dereverb.tmp")
         bg_tmp = no_vocals_path.with_name(no_vocals_path.name + ".dereverb.tmp")
-        sf.write(str(dry_tmp), dry, sample_rate, subtype="PCM_16")
-        sf.write(str(bg_tmp), background, sample_rate, subtype="PCM_16")
+        sf.write(str(dry_tmp), dry, sample_rate, format="WAV", subtype="PCM_16")
+        sf.write(str(bg_tmp), background, sample_rate, format="WAV", subtype="PCM_16")
         os.replace(dry_tmp, vocals_path)
         os.replace(bg_tmp, no_vocals_path)
         dry_path.unlink(missing_ok=True)
@@ -1162,7 +1162,7 @@ def _ensure_true_stereo_background(
         stereo = np.nan_to_num(stereo, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
         stereo = np.clip(stereo, -0.999, 0.999)
         tmp = no_vocals_path.with_name(no_vocals_path.name + ".stereo.tmp")
-        sf.write(str(tmp), stereo, sample_rate, subtype="PCM_16")
+        sf.write(str(tmp), stereo, sample_rate, format="WAV", subtype="PCM_16")
         os.replace(tmp, no_vocals_path)
         # Buffer hygiene: the rebuilt stereo bed is on disk now.
         del stereo, bg, mix, vocals

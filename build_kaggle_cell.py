@@ -24,6 +24,8 @@ from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent
 CELL = _ROOT / "kaggle_cell_maya2_full.py"
+# fetch_and_run_kaggle.py runs this copy, so it must always mirror CELL.
+CELL_LATEST = _ROOT / "kaggle_cell_latest.py"
 TREE = _ROOT / "ahsan_pipeline"
 TESTS = _ROOT / "tests"
 ZIP_DATE_TIME = (2026, 12, 15, 0, 0, 0)  # deterministic zip entry date
@@ -196,7 +198,15 @@ def main() -> int:
         splice_payload(CELL, zip_bytes)
         print(f"payload rebuilt: {len(entries)} files, zip={len(zip_bytes)} bytes")
 
+    if not args.check:
+        import shutil
+
+        shutil.copyfile(CELL, CELL_LATEST)
+        print(f"mirrored to {CELL_LATEST.name}")
     results = verify_payload(CELL)
+    if CELL_LATEST.read_bytes() != CELL.read_bytes():
+        print("ERROR: kaggle_cell_latest.py differs from kaggle_cell_maya2_full.py", file=sys.stderr)
+        return 1
     mismatch = [r for r in results if not r["match"]]
     for r in results:
         print(f"  {'OK ' if r['match'] else 'MISMATCH'} {r['file']}  ({r['payload_sha256'][:16]})")
