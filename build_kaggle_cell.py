@@ -76,6 +76,7 @@ MODULES = [
     "dialogue_acting_realism.py",
     "broadcast_polish_realism.py",
     "deep_research_realism.py",
+    "religious_terms.py",
 ]
 EXTRA_FILES = [
     ("tests/logic_engine_smoke.py", TESTS / "logic_engine_smoke.py"),
