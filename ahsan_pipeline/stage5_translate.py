@@ -3665,12 +3665,18 @@ def run(
     # device_map={"": 0} on its single visible GPU — parallel and no
     # cross-GPU dispatch per token). The single balanced coordinator
     # remains available via AHSAN_STAGE5_SINGLE_COORDINATOR=1.
+    # Default for balanced dual-GPU (Qwen3-14B): ONE coordinator sharded
+    # across both GPUs.  Two pinned workers each load a full 14B on one T4
+    # (OutOfMemoryError on the logits buffer) and the second slice needs
+    # rolling context from turns the first slice has not finished yet
+    # ("Previous dialogue turn N has no completed translation").  Set
+    # AHSAN_STAGE5_PINNED_WORKERS=1 to force the old two-worker layout.
+    _pinned_override = os.environ.get("AHSAN_STAGE5_PINNED_WORKERS", "").strip().lower() in {"1", "true", "yes", "on"}
     _balanced_coordinator = (
         TRANSLATION_DEVICE_MAP == "balanced"
         and ENABLE_DUAL_GPU_TRANSLATION
         and _vram_cuda_count >= 2
-        and os.environ.get("AHSAN_STAGE5_SINGLE_COORDINATOR", "").strip().lower()
-        in {"1", "true", "yes", "on"}
+        and not _pinned_override
     )
     if _balanced_coordinator:
         first_output_path = stage_dir / "translated0.json"
