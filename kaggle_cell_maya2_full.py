@@ -75,7 +75,7 @@ from pathlib import Path
 VIDEO_NAME = ""
 SUBTITLE_NAME = ""
 OUTPUT_DIR = "/kaggle/working/ahsan_dub"
-RUN_MODE = 3  # 0 = full, 2 = 10 minutes, 3 = smoke test, 4 = custom range
+RUN_MODE = 2  # 0 = full, 2 = 10 minutes, 3 = smoke test, 4 = custom range
 # Used only when RUN_MODE is 4 (custom range).
 START_TIME_SEC = 0.0
 END_TIME_SEC = 60.0
@@ -139,7 +139,7 @@ TARGET_LOUDNESS_LUFS = -16.0
 # Qwen/Qwen2.5-7B-Instruct; "14b" = Qwen/Qwen3-14B (kept, slower/heavier).
 # TRANSLATION_MODEL and CROSS_CULTURAL_MODEL both follow it, so Stage 5,
 # resume signatures and the UI dropdown cannot drift apart.
-TRANSLATION_QWEN_SIZE = "7b"  # <-- change to "14b" only if you want the 14B model
+TRANSLATION_QWEN_SIZE = "14b"  # <-- change to "14b" only if you want the 14B model
 QWEN_TRANSLATION_MODEL_7B = "Qwen/Qwen2.5-7B-Instruct"
 QWEN_TRANSLATION_MODEL_14B = "Qwen/Qwen3-14B"
 TRANSLATION_MODEL = (
