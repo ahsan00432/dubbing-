@@ -2147,6 +2147,10 @@ def _translation_worker(
             )
 
         def _refresh_previous_translations(deadline_seconds: float = 300.0) -> None:
+            # Source-only context: no cue needs another worker's translation,
+            # so blocking here only serialises the two GPU workers. Opt-in.
+            if os.environ.get("AHSAN_STAGE5_WAIT_PREVIOUS", "").strip().lower() not in {"1", "true", "yes", "on"}:
+                return
             if not previous_output_path:
                 return
             prior_progress = Path(previous_output_path).with_suffix(".progress.json")
