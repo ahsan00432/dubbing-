@@ -741,11 +741,17 @@ def write_srt(items: list[dict], path: Path, *, translated: bool) -> None:
 
 
 def _run_maya2_direct(items: list[dict], video_duration: float) -> Path:
-    """Maya2-direct Stage 7: place each raw clip at its subtitle start.
+    """Maya2-direct Stage 7: place each raw TTS clip exactly at its subtitle start.
 
-    No stretch, no clause alignment, no overrun ladder, no gap borrowing.
-    Clips may overlap; a short fade hides edges.  Writes the same timeline
-    file and alignment_report.json rows that the rest of the pipeline reads.
+    Every effect is off: no stretch, no fade, no gain, no limiter, no clause
+    alignment, no gap borrowing, no overrun trimming.  Each clip's samples are
+    written unchanged at its start sample.  The only operations are format
+    normalisation (mono->stereo, resample to 24 kHz when the clip differs) and
+    the timeline length, which is the video duration.
+
+    Overlapping clips are summed as-is and listed in the report.  Any part of a
+    clip beyond the end of the video is cut and listed.  Writes the timeline,
+    translated_dub.srt, and alignment_report.json.
     """
     import soundfile as _sf_direct
     from scipy.signal import resample_poly as _resample_poly
@@ -759,9 +765,10 @@ def _run_maya2_direct(items: list[dict], video_duration: float) -> Path:
     stage_dir = STAGE_DIRS["alignment"]
     stage_dir.mkdir(parents=True, exist_ok=True)
     output_path = stage_dir / "dubbed_vocals_24000.wav"
-    timeline = np.zeros((max(1, int(duration_seconds * TTS_SAMPLE_RATE)), 2), dtype=np.float32)
+    timeline = np.zeros((max(1, int(round(duration_seconds * TTS_SAMPLE_RATE))), 2), dtype=np.float32)
     rows = []
-    fade = max(1, int(0.010 * TTS_SAMPLE_RATE))
+    previous_end_sample = 0
+    overlap_count = 0
     for item in sorted(items, key=lambda row: int(row.get("index", 0))):
         index = int(item.get("index", 0))
         start_s = float(item.get("start", 0.0) or 0.0)
@@ -785,48 +792,67 @@ def _run_maya2_direct(items: list[dict], video_duration: float) -> Path:
             audio = np.repeat(audio, 2, axis=1)
         elif audio.shape[1] > 2:
             audio = audio[:, :2]
-        if audio.size and sample_rate != TTS_SAMPLE_RATE:
+        if int(sample_rate) != TTS_SAMPLE_RATE:
+            # Format conversion only, not an audio effect.
             audio = _resample_poly(audio, TTS_SAMPLE_RATE, int(sample_rate), axis=0).astype(np.float32)
-        raw_seconds = len(audio) / TTS_SAMPLE_RATE if len(audio) else 0.0
+        raw_samples = len(audio)
+        raw_seconds = raw_samples / TTS_SAMPLE_RATE
         placed_start = max(0, int(round(start_s * TTS_SAMPLE_RATE)))
-        if audio.size:
-            length = min(len(audio), max(0, len(timeline) - placed_start))
-            clip = audio[:length].copy()
-            if len(clip) > 2 * fade:
-                clip[:fade] *= np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
-                clip[-fade:] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)[:, None]
-            timeline[placed_start:placed_start + length] += clip
-            placed_end = placed_start + length
-        else:
-            placed_end = placed_start
+        overlaps_previous = placed_start < previous_end_sample
+        if overlaps_previous:
+            overlap_count += 1
+        length = min(raw_samples, max(0, len(timeline) - placed_start))
+        truncated_samples = raw_samples - length
+        if length > 0:
+            timeline[placed_start:placed_start + length] += audio[:length]
+        placed_end = placed_start + length
+        previous_end_sample = max(previous_end_sample, placed_start + raw_samples)
         rows.append({
             "index": index,
             "target_seconds": round(slot, 3),
             "raw_seconds": round(raw_seconds, 4),
             "rendered_seconds": round(raw_seconds, 3),
             "rate": 1.0,
-            "effective_stretch_ratio": 1.0 if raw_seconds > 0 else None,
+            "effective_stretch_ratio": 1.0,
             "stretch_backend": "none_maya2_direct",
             "centered_in_slot": False,
             "overrun_tier": "maya2_direct",
-            "overrun_truncated": False,
+            "overrun_truncated": truncated_samples > 0,
+            "truncated_seconds": round(truncated_samples / TTS_SAMPLE_RATE, 3),
+            "overlaps_previous": overlaps_previous,
             "placed_start_seconds": round(placed_start / TTS_SAMPLE_RATE, 3),
             "placed_end_seconds": round(placed_end / TTS_SAMPLE_RATE, 3),
             "preceding_gap_seconds": 0.0,
         })
-    timeline = np.clip(np.nan_to_num(timeline, copy=False), -0.891, 0.891).astype(np.float32)
-    _sf_direct.write(str(output_path), timeline, TTS_SAMPLE_RATE, subtype="PCM_16")
+    # Samples are written unchanged (no clip, no limiter).  Float keeps overlaps exact.
+    timeline = np.nan_to_num(timeline, copy=False).astype(np.float32)
+    _sf_direct.write(str(output_path), timeline, TTS_SAMPLE_RATE, subtype="FLOAT")
+    truncated_lines = [row["index"] + 1 for row in rows if row["overrun_truncated"]]
     write_json(
         stage_dir / "alignment_report.json",
         {
             "mode": "maya2_direct",
             "lines": sorted(rows, key=lambda row: row["index"]),
             "line_count": len(items),
-            "overlap_policy": {"type": "overlap_allowed_no_stretch"},
+            "overlap_count": overlap_count,
+            "truncated_lines": truncated_lines,
+            "overlap_policy": {"type": "overlap_summed_no_effects"},
         },
     )
+    # Subtitle track: same text and timing as the TTS lines, no retiming.
+    srt_items = []
+    for item in sorted(items, key=lambda row: int(row.get("index", 0))):
+        text = item.get("translation") or item.get("text")
+        srt_items.append({
+            "start": float(item.get("start", 0.0) or 0.0),
+            "end": float(item.get("end", 0.0) or 0.0),
+            "text": item.get("text") or text,
+            "translation": text,
+        })
+    write_srt(srt_items, stage_dir / "translated_dub.srt", translated=True)
     print(
-        f"[maya2-direct] placed {len(rows)} raw Maya2 line(s) unstretched on the timeline.",
+        f"[maya2-direct] placed {len(rows)} raw Maya2 line(s) at subtitle starts, "
+        f"no effects; overlaps={overlap_count} truncated_at_video_end={len(truncated_lines)}.",
         flush=True,
     )
     return output_path
