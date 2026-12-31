@@ -3830,6 +3830,14 @@ def _main_impl() -> None:
         progress=stage_progress,
     )
 
+    # Fail here (right after Stage 7), not after Stages 8-10 have run.
+    _audit_line_coverage(
+        items,
+        tts_items,
+        _load_json(alignment_report).get("lines", []),
+        STAGE_DIRS["alignment"] / "line_coverage_audit.json",
+    )
+
     # Speaker/character mapping table + tight-timing/overlap report (guarded).
     try:
         _alignment_rows = _load_json(alignment_report).get("lines", [])
@@ -4108,7 +4116,6 @@ def _main_impl() -> None:
         raise RuntimeError("Alignment QA failed: one or more translated lines were not placed on the audio timeline.")
     if [row["index"] for row in tts_items] != expected_indices:
         raise RuntimeError("TTS QA failed: synthesized dialogue IDs do not cover every translated line.")
-    _audit_line_coverage(items, tts_items, aligned_rows, STAGE_DIRS["alignment"] / "line_coverage_audit.json")
     final_subtitles = parse_srt(final_srt)
     if len(final_subtitles) != len(expected_indices):
         raise RuntimeError(
