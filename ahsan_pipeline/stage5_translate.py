@@ -1692,10 +1692,13 @@ def _tr13_batch_scene_translate(
         if not pending:
             return 0
         pending.sort(key=lambda it: int(it.get("index", 0)))
+        from config import TRANSLATION_BATCH_CUES as _batch_cues, TRANSLATION_CONTEXT_CUES as _ctx_cues
+        # Throughput: contiguous chunks of TRANSLATION_BATCH_CUES cues per
+        # request (scene ids ignored so short scenes do not shrink chunks).
         batches = batch_scene_ranges(
             [int(it["index"]) for it in pending],
-            [it.get("scene_id") for it in pending],
-            max_batch=(4 if "7b" in str(TRANSLATION_MODEL).lower() else 3),  # 7B fast path: 4; 14B/custom: proven cap 3
+            [0 for _ in pending],
+            max_batch=int(_batch_cues),
         )
         index_by_id = {int(it["index"]): it for it in pending}
         suffix = batch_translation_prompt_suffix()
@@ -1707,6 +1710,8 @@ def _tr13_batch_scene_translate(
                 batch_items = [index_by_id[i] for i in batch_ids if i in index_by_id]
                 if not batch_items:
                     continue
+                # Read-only context = preceding SOURCE lines only (never
+                # translations), so no worker waits on another worker's output.
                 _prev_turns = []
                 try:
                     _first_pos = None
@@ -1718,13 +1723,8 @@ def _tr13_batch_scene_translate(
                             _first_pos = _pos
                             break
                     if _first_pos:
-                        for _prev in items[max(0, _first_pos - 2):_first_pos]:
-                            _prev_row = translated_by_id.get(int(_prev.get("index", -1)))
-                            if isinstance(_prev_row, dict) and str(_prev_row.get("translation") or "").strip():
-                                _prev_turns.append({
-                                    "source": str(_prev.get("text", "")),
-                                    "translation": str(_prev_row.get("translation") or ""),
-                                })
+                        for _prev in items[max(0, _first_pos - int(_ctx_cues)):_first_pos]:
+                            _prev_turns.append({"source": str(_prev.get("text", ""))})
                 except Exception:
                     _prev_turns = []
                 prompt_rows = []
@@ -1833,6 +1833,9 @@ def _tr13_batch_scene_translate(
                     messages,
                     max_new_tokens=min(4096, 96 * len(batch_items) + 512),
                     token_cap=None,  # multi-line JSON budget (per-line cap is 128)
+                    do_sample=True,
+                    temperature=0.2,
+                    top_p=0.9,
                 )
                 parsed = parse_batch_translations(str(response), batch_ids)
                 if not parsed:
@@ -1970,6 +1973,19 @@ def _translation_worker(
     )
 
     worker_items = items[start_index:end_index]
+    # Benchmark evidence: GPU utilization/memory snapshot at worker start,
+    # written to the .log (not the notebook).
+    try:
+        import subprocess as _sp
+
+        _smi = _sp.run(
+            ["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used,memory.total",
+             "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=10,
+        )
+        print(f"[stage5] GPU snapshot (gpu_ids={gpu_id}):\n{_smi.stdout.strip()}", flush=True)
+    except Exception as exc:
+        print(f"[stage5] nvidia-smi snapshot unavailable: {type(exc).__name__}", flush=True)
     preceding_item_indices = {item["index"] for item in items[:start_index]}
     progress_path = Path(output_path).with_suffix(".progress.json")
     signature_payload = {
@@ -3671,12 +3687,15 @@ def run(
     # rolling context from turns the first slice has not finished yet
     # ("Previous dialogue turn N has no completed translation").  Set
     # AHSAN_STAGE5_PINNED_WORKERS=1 to force the old two-worker layout.
-    _pinned_override = os.environ.get("AHSAN_STAGE5_PINNED_WORKERS", "").strip().lower() in {"1", "true", "yes", "on"}
+    # Default: two pinned workers (one 4-bit Qwen per T4, cuda:0 and cuda:1),
+    # run concurrently; context is source-only so they never block each other.
+    # AHSAN_STAGE5_SINGLE_COORDINATOR=1 restores the sharded single worker.
     _balanced_coordinator = (
         TRANSLATION_DEVICE_MAP == "balanced"
         and ENABLE_DUAL_GPU_TRANSLATION
         and _vram_cuda_count >= 2
-        and not _pinned_override
+        and os.environ.get("AHSAN_STAGE5_SINGLE_COORDINATOR", "").strip().lower()
+        in {"1", "true", "yes", "on"}
     )
     if _balanced_coordinator:
         first_output_path = stage_dir / "translated0.json"

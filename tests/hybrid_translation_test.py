@@ -134,7 +134,7 @@ def main() -> int:
     check("del nllb_model" in s5 and "del nllb_tokenizer" in s5
           and "empty_cache" in s5,
           "NLLB explicitly unloaded before Qwen load")
-    check("4 if \"7b\" in str(TRANSLATION_MODEL).lower() else 3" in s5, "scene batch_size 4 for 7B / capped at 3 otherwise")
+    check("TRANSLATION_BATCH_CUES" in s5 and "max_batch=int(_batch_cues)" in s5, "batch size from TRANSLATION_BATCH_CUES (30 cues per request)")
     check("allow_llm=False" in s5, "stage5 cleanup deterministic-only (no extra LLM pass per line)")
     check('loader("translation")' not in s5, "morae worker no longer loads bogus 'translation' model")
     check('TRANSLATION_BACKEND != "nllb"' in s5 and "model is None" in s5, "Qwen load fallback covers llm/skipped-draft path")

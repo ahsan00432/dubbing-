@@ -1979,3 +1979,17 @@ if MAYA2_DIRECT_ONLY:
         "raw Maya2 TTS placed directly.",
         flush=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# Translation throughput (Stage 5).  Cues are translated in batches of
+# TRANSLATION_BATCH_CUES per request; each request carries
+# TRANSLATION_CONTEXT_CUES preceding SOURCE lines as read-only context
+# (never translations, so two GPU workers never wait on each other).
+# ---------------------------------------------------------------------------
+TRANSLATION_BATCH_CUES = max(
+    1, int(os.environ.get("AHSAN_TRANSLATION_BATCH_CUES", "30") or 30)
+)
+TRANSLATION_CONTEXT_CUES = max(
+    0, int(os.environ.get("AHSAN_TRANSLATION_CONTEXT_CUES", "3") or 3)
+)

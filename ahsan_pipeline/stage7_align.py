@@ -737,7 +737,8 @@ def write_srt(items: list[dict], path: Path, *, translated: bool) -> None:
             f"{_format_timestamp(item['end'])}\n{text.strip()}"
         )
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+    # UTF-8 with BOM so Hindi/Urdu scripts open cleanly in players/editors.
+    path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8-sig")
 
 
 def _run_maya2_direct(items: list[dict], video_duration: float) -> Path:

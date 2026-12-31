@@ -96,9 +96,17 @@ def build_rolling_scene_context(
         else:
             translated_text = translated
         if not isinstance(translated_text, str) or not translated_text.strip():
-            raise ValueError(
-                f"Previous dialogue turn {turn_id} has no completed translation."
+            # Context only: a preceding turn that another worker has not
+            # finished yet is passed as source text, never as an error.
+            previous_turns.append(
+                {
+                    "subtitle_id": turn_id,
+                    "source_dialogue": item["text"],
+                    "translation_pending": True,
+                    **speaker_details(item),
+                }
             )
+            continue
         previous_turns.append(
             {
                 "subtitle_id": turn_id,
@@ -359,10 +367,30 @@ def generate(
             generation_options["top_k"] = top_k
         if top_p is not None:
             generation_options["top_p"] = top_p
+    # Prefill only needs the last position's logits; computing all prompt
+    # positions allocates prompt_len x 151,936 floats (the 2+ GiB OOM buffer).
+    try:
+        import inspect as _inspect
+
+        if "logits_to_keep" in _inspect.signature(model.forward).parameters:
+            generation_options["logits_to_keep"] = 1
+    except Exception:  # optional optimisation: never blocks generation
+        pass
     for attempt in range(3):
         try:
+            _t0 = time.perf_counter()
             with torch.inference_mode():
                 output = model.generate(**inputs, **generation_options)
+            _elapsed = max(time.perf_counter() - _t0, 1e-6)
+            try:  # diagnostic only; must never affect generation
+                _new_tokens = int(output.shape[-1] - inputs["input_ids"].shape[1])
+                print(
+                    f"[llm] generated {_new_tokens} tok in {_elapsed:.1f}s "
+                    f"({_new_tokens / _elapsed:.1f} tok/s)",
+                    flush=True,
+                )
+            except Exception:
+                pass
             break
         except Exception as exc:
             if attempt == 2:
