@@ -2553,9 +2553,10 @@ def _audit_line_coverage(items: list[dict], tts_items: list[dict], aligned_rows:
             if status == "ok":
                 status = "unplaced"
         elif align_row.get("overrun_truncated"):
+            # Accepted by the user: the tail past the video end is cut and reported.
             truncated.append(line_no)
             if status == "ok":
-                status = "truncated"
+                status = "truncated_accepted"
         rows_out.append({"line": line_no, "start": item.get("start"), "end": item.get("end"), "status": status})
     report = {
         "source_lines": len(items),
@@ -2564,16 +2565,22 @@ def _audit_line_coverage(items: list[dict], tts_items: list[dict], aligned_rows:
         "unplaced": unplaced,
         "truncated": truncated,
         "lines": rows_out,
-        "ok": not (missing or silent or unplaced or truncated),
+        "ok": not (missing or silent or unplaced),
+        "accepted_truncated": truncated,
     }
     write_json(report_path, report)
     if not report["ok"]:
         raise RuntimeError(
             "Line coverage audit failed (no subtitle line may be dropped): "
-            f"missing_tts={missing} silent_tts={silent} unplaced={unplaced} truncated={truncated}. "
+            f"missing_tts={missing} silent_tts={silent} unplaced={unplaced}. "
             f"Details: {report_path}"
         )
-    print(f"[line-coverage] all {len(items)} dialogue line(s) have placed, audible, untruncated audio.", flush=True)
+    print(
+        f"[line-coverage] all {len(items)} dialogue line(s) have placed, audible audio"
+        + (f"; accepted end-of-video cut on line(s) {truncated}" if truncated else "")
+        + ".",
+        flush=True,
+    )
     return report
 
 
