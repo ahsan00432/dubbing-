@@ -2284,7 +2284,7 @@ def _translation_worker(
                             "translation_cleanup": {"status": "nllb_only_backend"},
                         }
                 _save_progress()
-            if not (
+            if not preserve_existing_urdu and not (
                 TRANSLATION_BACKEND == "nllb"
                 and not _has_untranslated_worker_items(
                     worker_items, translated_by_id
