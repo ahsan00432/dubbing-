@@ -1993,3 +1993,8 @@ TRANSLATION_BATCH_CUES = max(
 TRANSLATION_CONTEXT_CUES = max(
     0, int(os.environ.get("AHSAN_TRANSLATION_CONTEXT_CUES", "3") or 3)
 )
+
+# Pre-translated subtitles: SRT already in TARGET_LANGUAGE -> skip translation.
+SUBTITLE_ALREADY_TRANSLATED = os.environ.get(
+    "AHSAN_SUBTITLE_ALREADY_TRANSLATED", "0"
+).strip().lower() in {"1", "true", "yes", "on"}

@@ -122,6 +122,7 @@ from config import (
     STAGE_DIRS,
     STAGE_FEATURES,
     SUBTITLE_NAME,
+    SUBTITLE_ALREADY_TRANSLATED,
     TARGET_LANGUAGE,
     TARGET_LANGUAGE_NAME,
     TRANSLATION_PROMPT_VERSION,
@@ -275,8 +276,36 @@ def _paired_media_candidate(
     return paired[0] if len(paired) == 1 else None
 
 
+def _validate_pretranslated_subtitles(subtitle_path: Path) -> tuple[str, str]:
+    """SRT already in TARGET_LANGUAGE: check its script, return the spoken language."""
+    from stage3_diarize import parse_srt as _parse
+    from stage5_translate import _script_problem
+
+    names = {"tr": "Turkish", "ur": "Urdu", "en": "English", "ar": "Arabic"}
+    configured = str(SOURCE_LANGUAGE).strip().lower()
+    if configured not in names:
+        raise RuntimeError(
+            "SUBTITLE_ALREADY_TRANSLATED=True needs SOURCE_LANGUAGE set to 'tr', 'en', "
+            "'ar' or 'ur' (the spoken language of the video), not 'auto'."
+        )
+    rows = _parse(subtitle_path)
+    if not rows:
+        raise RuntimeError(f"Pre-translated SRT has no cues: {subtitle_path.name}")
+    for row in rows:
+        problem = _script_problem(str(row.get("text", "")), TARGET_LANGUAGE)
+        if problem:
+            raise RuntimeError(
+                f"Pre-translated SRT cue {row.get('index', '?')} is not valid "
+                f"{TARGET_LANGUAGE} script: {problem}."
+            )
+    return configured, names[configured]
+
+
 def _supported_subtitle_candidates() -> list[Path]:
     candidates = _input_files_with_suffix(".srt")
+    if SUBTITLE_ALREADY_TRANSLATED:
+        # Pre-translated SRT is in TARGET_LANGUAGE, so the source-script filter is skipped.
+        return list(candidates)
     supported_candidates = []
     for candidate in candidates:
         text = candidate.read_text(encoding="utf-8-sig")
@@ -2686,11 +2715,16 @@ def _main_impl() -> None:
     source_video, source_subtitles = _stage_input_files()
     CONSOLE.print(f"[cyan]Selected video:[/] {source_video}")
     subtitle_text = source_subtitles.read_text(encoding="utf-8-sig")
-    source_language, source_language_name = validate_source_subtitles(
-        subtitle_text,
-        source_subtitles,
-        SOURCE_LANGUAGE,
-    )
+    if SUBTITLE_ALREADY_TRANSLATED:
+        source_language, source_language_name = _validate_pretranslated_subtitles(
+            source_subtitles
+        )
+    else:
+        source_language, source_language_name = validate_source_subtitles(
+            subtitle_text,
+            source_subtitles,
+            SOURCE_LANGUAGE,
+        )
     CONSOLE.print(
         f"[cyan]Selected {source_language_name} source SRT:[/] {source_subtitles}"
     )

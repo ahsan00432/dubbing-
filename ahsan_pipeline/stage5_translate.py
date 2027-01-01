@@ -1968,8 +1968,13 @@ def _translation_worker(
         target_language,
     )
     preserve_existing_urdu = (
-        source_language.lower() in {"ur", "urdu"}
-        and target_language.lower() in {"ur", "urdu"}
+        (
+            source_language.lower() in {"ur", "urdu"}
+            and target_language.lower() in {"ur", "urdu"}
+        )
+        # Pre-translated SRT: keep the subtitle text as the dub line.
+        or os.environ.get("AHSAN_SUBTITLE_ALREADY_TRANSLATED", "0").strip().lower()
+        in {"1", "true", "yes", "on"}
     )
 
     worker_items = items[start_index:end_index]
