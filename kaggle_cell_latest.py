@@ -75,7 +75,7 @@ from pathlib import Path
 VIDEO_NAME = ""
 SUBTITLE_NAME = ""
 OUTPUT_DIR = "/kaggle/working/ahsan_dub"
-RUN_MODE = 2  # 0 = full, 2 = 10 minutes, 3 = smoke test, 4 = custom range
+RUN_MODE = 0  # 0 = full, 2 = 10 minutes, 3 = smoke test, 4 = custom range
 # Used only when RUN_MODE is 4 (custom range).
 START_TIME_SEC = 0.0
 END_TIME_SEC = 60.0
